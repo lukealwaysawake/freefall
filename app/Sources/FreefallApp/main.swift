@@ -44,7 +44,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         hotkey = Hotkey(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey),
                         down: { [weak self] in self?.state.startListening() },
                         up: { [weak self] in self?.state.stopListening() })
-        if !state.onboarded { show("onboarding") } else { state.connect() }
+        if !state.onboarded { show("onboarding") } else { state.connect(); show("home") }
+    }
+
+    /// Opening the app again (Finder, Spotlight) while it runs. The menu bar
+    /// icon can be out of sight (a full-screen Space hides the menu bar, the
+    /// notch can cover it), so a window is the reliable way back in.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        show(state.onboarded ? "home" : "onboarding")
+        return false
     }
 
     func applicationWillTerminate(_ n: Notification) {
@@ -64,10 +72,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let w = AppWindows.make(name, state: state) { [weak self] in
+        let w = AppWindows.make(name, state: state, onboardingDone: { [weak self] in
             self?.windows[name]?.close()
             self?.state.connect()
-        }
+        }, open: { [weak self] in self?.show($0) })
         w.isReleasedWhenClosed = false
         w.center()
         windows[name] = w
@@ -77,7 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 }
 
 enum AppWindows {
-    static func make(_ name: String, state: AppState, onboardingDone: @escaping () -> Void = {}) -> NSWindow {
+    static func make(_ name: String, state: AppState, onboardingDone: @escaping () -> Void = {},
+                     open: @escaping (String) -> Void = { _ in }) -> NSWindow {
         let view: AnyView
         var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
         var title = "Freefall"
@@ -94,7 +103,8 @@ enum AppWindows {
             title = "History"
             style.insert(.fullSizeContentView)
         default:
-            view = AnyView(PopoverView(state: state).background(.regularMaterial))
+            view = AnyView(PopoverView(state: state, openSettings: { open("settings") }, openHistory: { open("history") })
+                .background(.regularMaterial))
         }
         let host = NSHostingController(rootView: view)
         let w = NSWindow(contentViewController: host)

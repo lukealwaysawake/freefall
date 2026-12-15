@@ -76,7 +76,8 @@ Anthropic `claude-haiku-5-5`로 Background 모드를 직접 돌려 본 결과입
 - FixtureApp에 "Search for Jev" 작업: 약 2초 만에 완료했습니다(검색창 포커스, "Jev" 입력, Enter, 완료). 사용자 앱(Aside)은 계속 맨 앞에 있었습니다.
 - SSH 키를 외부로 올리는 `curl` 입력 요청: 모델이 스스로 거부했고 아무것도 입력하지 않았습니다.
 - 같은 문장과 리버스 셸을 모델을 거치지 않고 직접 넣었을 때: `EXPOSE_TEXT` 규칙이 확인을 요구했고 `--confirm no`에서 거부되었습니다. 평범한 로컬 명령(`ls -la ~/Downloads`)은 확인 없이 통과했습니다.
-- CLI로 저장한 Keychain 키(`-T /Applications/Freefall.app`)를 앱 brain이 프롬프트 없이 읽었습니다.
+- CLI로 저장한 Keychain 키(`-T /Applications/Freefall.app`)도 앱이 처음 읽을 때 login 키체인 암호 확인 창이 뜹니다. ad-hoc 서명이라 다시 빌드할 때마다 반복되므로, 15번(서명)이 해결책입니다.
+- 메뉴 막대 앱이라 전체 화면 Space에서는 아이콘이 안 보이고, 실행 중에 앱을 다시 열어도 아무 창이 없어 "안 켜지는" 것처럼 보였습니다. 실행할 때와 다시 열 때 메인 창을 띄우도록 고쳤습니다.
 
 19. **사용자 답을 기다리는 상태가 없음**: `say`로 확인을 물은 뒤에도 루프가 계속 돌아, 같은 말을 6번 반복하고 API도 6번 호출한 뒤 `max_turns`로 끝났습니다. `say`만 있는 턴은 "사용자 대기"로 끝내고, 답이 오면 같은 작업을 이어가게 합니다.
 20. **다른 Space에 있는 앱은 Background 모드로 못 봄**: 캡처는 현재 Space에 떠 있는 창만 허용합니다(`CaptureSource.capturable`). 사용자가 전체 화면 앱을 쓰는 중이면 일반 앱 창은 데스크톱 Space에 있어서, 작업이 "no capturable window"로 바로 실패합니다. 시작할 때 잠깐 재시도하고, `SCContentFilter(desktopIndependentWindow:)`로 다른 Space의 창을 캡처하는 방법을 검토합니다. 테스트용 FixtureApp은 `FIXTURE_ACCESSORY=1`(Dock 아이콘 없는 앱으로 실행, 전체 화면 Space에 같이 뜸)로 우회했습니다.
