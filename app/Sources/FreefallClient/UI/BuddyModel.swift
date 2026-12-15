@@ -104,7 +104,7 @@ public final class BuddyModel: ObservableObject {
             self.idleLimit = idleLimit
         }
 
-        public static let fade = 0.45
+        public static let fade = 0.7
         /// How long a finished request stays: longer when it did not land.
         public static func linger(_ o: Outcome) -> Double { o == .done ? 2.6 : 4.5 }
 

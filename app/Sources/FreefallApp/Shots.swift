@@ -28,7 +28,7 @@ enum Shots {
             w.backgroundColor = .clear
             w.contentView = host
         case "request":
-            // The request banner in its three looks, over a desktop-like backdrop.
+            // The request banner in its three looks, over a busy desktop so the glass shows.
             func r(_ text: String, app: String? = nil, reply: String? = nil, outcome: BuddyModel.Request.Outcome = .working) -> BuddyModel.Request {
                 var q = BuddyModel.Request(text: text, app: app, start: 0, touched: 0, point: .zero, idleLimit: 600)
                 q.reply = reply
@@ -36,15 +36,50 @@ enum Shots {
                 if outcome != .working { q.ended = 1 }
                 return q
             }
-            let host = NSHostingView(rootView: VStack(spacing: 18) {
-                RequestBanner(request: r(String(localized: "Search Safari for Jev and open the first result"), app: "Safari"), time: 1.2)
-                RequestBanner(request: r(String(localized: "What's on this page?"), reply: String(localized: "A search page with three results about Jev.")), time: 1.2)
-                RequestBanner(request: r(String(localized: "Write the meeting notes in Notes"), app: "Notes", outcome: .done), time: 1.2)
+            let backdrop = ZStack {
+                LinearGradient(colors: [Color(red: 0.10, green: 0.16, blue: 0.36), Color(red: 0.46, green: 0.20, blue: 0.42)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Circle().fill(Color(red: 1.0, green: 0.45, blue: 0.25)).frame(width: 260).blur(radius: 50).offset(x: -190, y: -60)
+                Circle().fill(Color(red: 0.25, green: 0.75, blue: 0.95)).frame(width: 220).blur(radius: 45).offset(x: 220, y: 80)
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(0..<9, id: \.self) { i in
+                        RoundedRectangle(cornerRadius: 4).fill(.white.opacity(i % 3 == 0 ? 0.55 : 0.28))
+                            .frame(width: CGFloat([420, 360, 480, 300, 440, 380, 460, 320, 400][i]), height: 9)
+                    }
+                }
+                .offset(x: -40, y: 10)
             }
-            .padding(28)
-            .frame(width: 640)
-            .background(LinearGradient(colors: [Color(red: 0.17, green: 0.23, blue: 0.40), Color(red: 0.42, green: 0.31, blue: 0.44)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing)))
+            let host = NSHostingView(rootView: ZStack {
+                backdrop
+                VStack(spacing: 22) {
+                    RequestBanner(request: r(String(localized: "Search Safari for Jev and open the first result"), app: "Safari"), time: 1.6)
+                    RequestBanner(request: r(String(localized: "What's on this page?"), reply: String(localized: "A search page with three results about Jev.")), time: 1.6)
+                    RequestBanner(request: r(String(localized: "Write the meeting notes in Notes"), app: "Notes", outcome: .done), time: 2.0)
+                }
+                .padding(.vertical, 34)
+            }
+            .frame(width: 680, height: 330))
+            let size = host.fittingSize
+            w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            w.contentView = host
+        case "request-motion":
+            // The banner's motion, frame by frame: falling in and opening, then closing and rising away.
+            var q = BuddyModel.Request(text: String(localized: "Write the meeting notes in Notes"), app: "Notes", start: 0, touched: 0, point: .zero, idleLimit: 600)
+            q.outcome = .done
+            q.ended = 0
+            let end = q.fadeStart
+            let times = [0.06, 0.14, 0.22, 0.32, 0.45, 0.7, end + 0.1, end + 0.25, end + 0.4, end + 0.5, end + 0.6]
+            let host = NSHostingView(rootView: VStack(spacing: 0) {
+                ForEach(times, id: \.self) { t in
+                    HStack(spacing: 16) {
+                        Text(String(format: "%.2f", t)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary).frame(width: 40)
+                        RequestBanner(request: q, time: t).frame(width: 440, height: 74)
+                    }
+                }
+            }
+            .padding(14)
+            .background(LinearGradient(colors: [Color(red: 0.12, green: 0.18, blue: 0.36), Color(red: 0.42, green: 0.22, blue: 0.40)],
+                                       startPoint: .top, endPoint: .bottom)))
             let size = host.fittingSize
             w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
             w.contentView = host

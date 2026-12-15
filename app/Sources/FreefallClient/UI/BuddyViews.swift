@@ -311,24 +311,38 @@ public struct SpeechBubble: View {
 
 
 /// The user's request, floating at the top of the screen while Freefall works
-/// on it. Slides down and fades in, settles, then fades up and out a moment
-/// after the task ends. Drawn from `time` so it moves with the overlay clock.
+/// on it, as one piece of Liquid Glass (macOS 26 and later): a status lens on
+/// the left and the words beside it. It falls in as a round drop and stretches
+/// open to the side, a light sweeps over it while it works, and when the task
+/// ends it closes back into a drop and rises away. Drawn from `time`, on the
+/// overlay's clock.
 public struct RequestBanner: View {
     public let request: BuddyModel.Request
     public let time: Double
+    @Environment(\.colorScheme) private var scheme
 
     public init(request: BuddyModel.Request, time: Double) {
         self.request = request
         self.time = time
     }
 
-    /// 0 -> 1 entrance (0.42 s, eased with a little overshoot), 1 -> 0 exit.
-    var appear: Double {
-        let k = min(1, max(0, (time - request.start) / 0.42))
-        let c = 1.35  // easeOutBack
-        return 1 + (c + 1) * pow(k - 1, 3) + c * pow(k - 1, 2)
-    }
-    var exit: Double { min(1, max(0, (time - request.fadeStart) / BuddyModel.Request.fade)) }
+    typealias R = BuddyModel.Request
+    static let radius: CGFloat = 26
+
+    // MARK: motion (0...1 curves from time)
+
+    static func clamp(_ x: Double) -> Double { min(1, max(0, x)) }
+    /// Ease out with a small overshoot, like a light spring.
+    static func back(_ k: Double, _ c: Double = 1.4) -> Double { 1 + (c + 1) * pow(k - 1, 3) + c * pow(k - 1, 2) }
+    static func smooth(_ k: Double) -> Double { k * k * (3 - 2 * k) }
+
+    /// The drop falling in.
+    var dropIn: Double { Self.back(Self.clamp((time - request.start) / 0.36)) }
+    /// The drop stretching open.
+    var openIn: Double { Self.back(Self.clamp((time - request.start - 0.16) / 0.5), 0.9) }
+    var out: Double { Self.clamp((time - request.fadeStart) / R.fade) }
+    /// 0 -> 1 just after it ends: the mark pops.
+    var pop: Double { request.ended.map { Self.back(Self.clamp((time - $0) / 0.4), 2.2) } ?? 1 }
 
     var secondary: String? {
         if let r = request.reply, !r.isEmpty { return r }
@@ -340,70 +354,185 @@ public struct RequestBanner: View {
         }
     }
 
+    var tint: Color {
+        switch request.outcome {
+        case .working: return Theme.Palette.canopy
+        case .done: return Theme.Palette.landed
+        case .failed: return Theme.Palette.cutaway
+        case .stopped: return Theme.Palette.hold
+        }
+    }
+
     public var body: some View {
         let reduce = Theme.Motion.reduce
-        let a = appear
-        HStack(alignment: .top, spacing: 10) {
-            glyph.frame(width: 18, height: 18).padding(.top, 1)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(request.text)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Theme.Palette.ink.opacity(request.heard ? 1 : 0.6))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let line = secondary {
-                    Text(line)
-                        .font(Theme.Typography.callout)
-                        .foregroundStyle(Theme.Palette.ink2)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .transition(.opacity)
-                }
-            }
-            .animation(Theme.Motion.soft, value: secondary)
+        // Closing: it folds back into a drop first, then the drop rises away.
+        let open = reduce ? 1 : min(openIn, 1.03) * (1 - Self.smooth(Self.clamp(out / 0.55)))
+        let drop = reduce ? 1 : dropIn
+        let away = reduce ? 0 : Self.smooth(Self.clamp((out - 0.5) / 0.5))
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        HStack(alignment: .center, spacing: 12) {
+            lens
+            words
+                .opacity(Self.clamp((open - 0.35) / 0.65))
+                .blur(radius: reduce ? 0 : 5 * (1 - Self.clamp(open)))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .frame(minWidth: 220, maxWidth: 560, alignment: .leading)
-        .fixedSize(horizontal: true, vertical: false)
-        .overlay(alignment: .bottom) { shimmer }
-        .floatingSurface(RoundedRectangle(cornerRadius: 16, style: .continuous), material: .ultraThinMaterial)
-        .opacity(min(1, max(0, a)) * (1 - exit))
-        .scaleEffect(reduce ? 1 : 0.96 + 0.04 * a, anchor: .top)
-        .offset(y: reduce ? 0 : -18 * (1 - a) - 10 * exit)
+        .padding(.leading, 10)
+        .padding(.trailing, 20)
+        .padding(.vertical, 10)
+        .frame(minHeight: 2 * Self.radius)
+        .modifier(Reveal(open: open, closed: 2 * Self.radius))
+        .overlay { sweep(shape) }
+        .clipShape(shape)
+        .modifier(GlassSurface(shape: shape, tint: request.outcome == .working ? nil : tint.opacity(0.10)))
+        .shadow(color: .black.opacity(scheme == .dark ? 0.32 : 0.14), radius: 16, y: 9)
+        .scaleEffect(reduce ? 1 : (0.45 + 0.55 * drop) * (1 - 0.25 * away))
+        .offset(y: reduce ? 0 : -28 * (1 - Self.clamp(dropIn)) - 18 * away)
+        .opacity(reduce ? 1 - out : Self.clamp(drop * 1.5) * (1 - away))
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text("Freefall request: \(request.text)"))
     }
 
-    @ViewBuilder var glyph: some View {
-        switch request.outcome {
-        case .working:
-            ZStack {
-                Circle().fill(Theme.Palette.canopySoft)
-                    .scaleEffect(Theme.Motion.reduce ? 1 : 0.75 + 0.25 * (0.5 + 0.5 * sin(2 * .pi * time / 1.4)))
-                Circle().fill(Theme.Gradient.body(for: .working)).frame(width: 8, height: 8)
+    /// The status, in a small lens: a bead with a turning light while it works,
+    /// then a mark.
+    var lens: some View {
+        let dark = scheme == .dark
+        return ZStack {
+            Circle().fill(request.outcome == .working ? (dark ? Color.white.opacity(0.07) : Color.black.opacity(0.035))
+                                                      : tint.opacity(dark ? 0.22 : 0.14))
+            switch request.outcome {
+            case .working:
+                Circle().fill(Theme.Gradient.body(for: .working)).frame(width: 9, height: 9)
+                    .scaleEffect(Theme.Motion.reduce ? 1 : 0.85 + 0.15 * sin(2 * .pi * time / 1.4))
+                if !Theme.Motion.reduce {
+                    Circle()
+                        .trim(from: 0, to: 0.3)
+                        .stroke(AngularGradient(colors: [Theme.Palette.canopy.opacity(0), Theme.Palette.canopy], center: .center),
+                                style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .frame(width: 22, height: 22)
+                        .rotationEffect(.degrees(time.truncatingRemainder(dividingBy: 1.1) / 1.1 * 360))
+                }
+            case .done:
+                Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.Palette.landed).scaleEffect(pop)
+            case .failed:
+                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.Palette.cutaway).scaleEffect(pop)
+            case .stopped:
+                Image(systemName: "pause.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.Palette.hold).scaleEffect(pop)
             }
-        case .done:
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(Theme.Palette.landed)
-        case .failed:
-            Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(Theme.Palette.cutaway)
-        case .stopped:
-            Image(systemName: "pause.circle.fill").font(.system(size: 16)).foregroundStyle(Theme.Palette.hold)
+            GlassSheen(shape: Circle())
         }
+        .frame(width: 2 * Self.radius - 20, height: 2 * Self.radius - 20)
     }
 
-    /// A soft light running along the bottom edge while it works.
-    @ViewBuilder var shimmer: some View {
+    var words: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(request.text)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.primary.opacity(request.heard ? 1 : 0.55))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            if let line = secondary {
+                Text(line)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary.opacity(scheme == .dark ? 0.68 : 0.6))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .animation(Theme.Motion.soft, value: secondary)
+        .frame(minWidth: 150, maxWidth: 480, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    /// Light passing over the glass while it works.
+    @ViewBuilder func sweep(_ shape: RoundedRectangle) -> some View {
         if request.outcome == .working && request.heard && !Theme.Motion.reduce {
-            let phase = time.truncatingRemainder(dividingBy: 1.6) / 1.6
-            LinearGradient(stops: [.init(color: .clear, location: max(0, phase - 0.2)),
-                                   .init(color: Theme.Palette.canopy.opacity(0.85), location: phase),
-                                   .init(color: .clear, location: min(1, phase + 0.2))],
-                           startPoint: .leading, endPoint: .trailing)
-                .frame(height: 2)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 1)
+            let phase = time.truncatingRemainder(dividingBy: 2.4) / 2.4 * 1.4 - 0.2
+            LinearGradient(stops: [.init(color: .white.opacity(0), location: phase - 0.18),
+                                   .init(color: .white.opacity(scheme == .dark ? 0.12 : 0.4), location: phase),
+                                   .init(color: .white.opacity(0), location: phase + 0.18)],
+                           startPoint: UnitPoint(x: 0, y: 0.15), endPoint: UnitPoint(x: 1, y: 0.85))
+                .blendMode(scheme == .dark ? .plusLighter : .normal)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+/// Lays its content out at full size but takes only part of the width:
+/// `closed` when `open` is 0, the content's own width at 1. Paired with a clip,
+/// it stretches the glass open from a drop.
+struct Reveal: ViewModifier {
+    let open: Double
+    let closed: CGFloat
+    func body(content: Content) -> some View {
+        RevealLayout(open: open, closed: closed) { content }
+    }
+}
+
+struct RevealLayout: Layout {
+    let open: Double
+    let closed: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let full = subviews.first?.sizeThatFits(.unspecified) else { return .zero }
+        let w = closed + (full.width - closed) * CGFloat(max(0, open))
+        return CGSize(width: max(closed, w), height: max(closed, full.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let first = subviews.first else { return }
+        let full = first.sizeThatFits(.unspecified)
+        first.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(full))
+    }
+}
+
+/// Liquid Glass on macOS 26 and later, which follows the system's own glass
+/// settings (Reduce Transparency, Tinted, Increase Contrast); frosted material
+/// before, or a solid surface when those settings ask for it. A rim of light and
+/// a gloss on top make it read as glass even when the system draws it opaque.
+struct GlassSurface<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let tint: Color?
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(tint.map { .regular.tint($0) } ?? .regular, in: shape)
+                .overlay { GlassSheen(shape: shape) }
+        } else if Theme.Accessibility.reduceTransparency || Theme.Accessibility.increaseContrast {
+            content.floatingSurface(shape)
+        } else {
+            content.floatingSurface(shape, material: .ultraThinMaterial)
+                .overlay(shape.fill(tint ?? .clear).allowsHitTesting(false))
+                .overlay { GlassSheen(shape: shape) }
+        }
+    }
+}
+
+/// Light caught by the glass: bright on the upper-left edge, faint along the
+/// sides, a softer bounce at the lower right, and a gloss over the top half.
+/// (SwiftUI hides overlays inside a GlassEffectContainer, so glass that wants
+/// this stays outside one.)
+struct GlassSheen<S: InsettableShape>: View {
+    let shape: S
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if !Theme.Accessibility.increaseContrast {
+            let dark = scheme == .dark
+            ZStack {
+                shape.fill(LinearGradient(stops: [.init(color: .white.opacity(dark ? 0.09 : 0.4), location: 0),
+                                                  .init(color: .white.opacity(0), location: 0.55)],
+                                          startPoint: .top, endPoint: .bottom))
+                shape.strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(dark ? 0.55 : 0.95), location: 0),
+                                                          .init(color: .white.opacity(dark ? 0.06 : 0.3), location: 0.4),
+                                                          .init(color: .white.opacity(dark ? 0.06 : 0.3), location: 0.62),
+                                                          .init(color: .white.opacity(dark ? 0.3 : 0.75), location: 1)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing),
+                                   lineWidth: 1)
+            }
+            .allowsHitTesting(false)
         }
     }
 }

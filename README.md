@@ -186,7 +186,7 @@ What you say is turned into text on the Mac by Apple's on-device recognizer (Kor
 | Background (app default) | Acts inside the target app through Accessibility (press, focus, insert text), else sends input to that app only. Another app can stay in front. In the app each request works in one app: the one named in it ("in Slack", "사파리에서"), else the one you were using when you asked; Freefall sees and touches only that app (Settings > General > Work only in the app I ask about). | never moves | nothing: keep working in other apps |
 | Drive | Uses the real mouse and keyboard, like a person. Needs "Allow Drive mode" in Settings. | moves | you take over: the command stops and held keys and buttons are released |
 
-While a request runs, the words you asked float at the top of the screen with the app it works in and its latest reply, then fade a moment after it ends (Live shows each sentence you say). The banner never takes clicks and is left out of screen captures.
+While a request runs, the words you asked float at the top of the screen in a piece of Liquid Glass (macOS 26 and later) with the app it works in and its latest reply, then fold away a moment after it ends (Live shows each sentence you say). The banner never takes clicks and is left out of screen captures.
 
 In every mode, **Esc twice** within one second stops everything. Actions that need your confirmation show a countdown pill with Cancel and Now:
 
