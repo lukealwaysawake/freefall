@@ -309,7 +309,9 @@ struct SettingsView: View {
                     }
                     .font(T.callout)
                 }
-                Text("Live streams your voice and screen to this provider while it is on. Anthropic has no realtime voice model, so Live needs a Gemini or OpenAI key.")
+                Text(LiveProviders.textInput(state.liveProvider)
+                     ? String(localized: "Claude has no realtime voice, so Freefall recognizes your speech on this Mac and reads Claude's replies aloud with a macOS voice. Only the words and screenshots go to Anthropic. Uses your Anthropic key.")
+                     : String(localized: "Live streams your voice and screen to this provider while it is on."))
                     .font(T.callout).foregroundStyle(P.ink2)
             }
         }

@@ -263,6 +263,10 @@ class Session:
                 self.audio.clear()
             case "input.text.append":
                 await self.start(d["text"])
+            case "live.text":  # an utterance recognized on the client, for a text-input live model
+                if self.live is None or not isinstance(d.get("text"), str):
+                    raise ValueError("live is off or text missing")
+                await self.live.hear(d["text"])
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
@@ -466,7 +470,8 @@ class Session:
             raise ValueError("live session failed to start")
         self.live = agent
         self.audio.clear()
-        await self.emit("live.state", on=True, provider=backend.name, fps=backend.max_fps, audio_rate=24000)
+        await self.emit("live.state", on=True, provider=backend.name, fps=backend.max_fps, audio_rate=24000,
+                        text_input=bool(getattr(backend, "takes_text", False)))
         await self.label("Listening")
 
     async def live_stop(self):

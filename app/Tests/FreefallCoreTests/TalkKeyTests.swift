@@ -69,5 +69,8 @@ import Testing
         #expect(LiveProviders.keyAccount(for: "gemini-live:x") == "GEMINI_API_KEY")
         #expect(LiveProviders.keyAccount(for: "OpenAI-Realtime:x") == "OPENAI_API_KEY")
         #expect(LiveProviders.keyAccount(for: "qwen:x") == nil)
+        #expect(LiveProviders.keyAccount(for: LiveProviders.claude) == "ANTHROPIC_API_KEY")
+        #expect(LiveProviders.textInput(LiveProviders.claude) && LiveProviders.textInput("anthropic:x"))
+        #expect(!LiveProviders.textInput(LiveProviders.appDefault) && !LiveProviders.textInput("openai-realtime:x"))
     }
 }

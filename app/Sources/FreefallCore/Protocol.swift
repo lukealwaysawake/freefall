@@ -17,6 +17,8 @@ public enum EventType {
     public static let mediaFrameMeta = "media.frame.meta"
     public static let liveStart = "live.start"
     public static let liveStop = "live.stop"
+    /// An utterance recognized on this Mac, for a text-input live model (Claude).
+    public static let liveText = "live.text"
     public static let axResult = "ax.result"
     public static let axElements = "ax.elements"
     // brain -> client
@@ -124,7 +126,9 @@ public struct SessionCreate: Codable, Equatable, Sendable {
 /// the offline fake stay reachable from `freefall-client` for development only.
 public enum LiveProviders {
     public static let appDefault = "gemini-live:gemini-4-live"
-    public static let appVendors: Set<String> = ["gemini-live", "gemini", "openai-realtime", "realtime", "openai"]
+    public static let appVendors: Set<String> = ["gemini-live", "gemini", "openai-realtime", "realtime", "openai", "claude", "anthropic"]
+    /// Claude has no realtime audio: speech is recognized on the Mac and sent as text.
+    public static let claude = "claude:claude-haiku-5-5"
 
     public struct Choice: Equatable, Sendable {
         public let name: String
@@ -132,8 +136,9 @@ public enum LiveProviders {
         public let keyAccount: String
     }
 
-    /// What Settings offers. Anthropic has no realtime voice model.
+    /// What Settings offers.
     public static let choices = [
+        Choice(name: "Claude", spec: claude, keyAccount: "ANTHROPIC_API_KEY"),
         Choice(name: "Gemini Live", spec: appDefault, keyAccount: "GEMINI_API_KEY"),
         Choice(name: "OpenAI Realtime", spec: "openai-realtime:gpt-realtime-2.1", keyAccount: "OPENAI_API_KEY"),
     ]
@@ -142,7 +147,14 @@ public enum LiveProviders {
     public static func keyAccount(for spec: String) -> String? {
         let vendor = spec.split(separator: ":").first.map { $0.lowercased() } ?? ""
         return ["gemini-live": "GEMINI_API_KEY", "gemini": "GEMINI_API_KEY",
-                "openai-realtime": "OPENAI_API_KEY", "realtime": "OPENAI_API_KEY", "openai": "OPENAI_API_KEY"][vendor]
+                "openai-realtime": "OPENAI_API_KEY", "realtime": "OPENAI_API_KEY", "openai": "OPENAI_API_KEY",
+                "claude": "ANTHROPIC_API_KEY", "anthropic": "ANTHROPIC_API_KEY"][vendor]
+    }
+
+    /// True when the live model takes text: the app recognizes speech itself
+    /// and sends `live.text`; no audio leaves the Mac.
+    public static func textInput(_ spec: String) -> Bool {
+        ["claude", "anthropic"].contains(spec.split(separator: ":").first.map { $0.lowercased() } ?? "")
     }
 
     /// `spec` when the app may use it, else the default.

@@ -25,11 +25,13 @@ LIVE_VENDORS = {
     "qwen-omni": "qwen",
     "dashscope": "qwen",
     "fake": "fake",
+    "claude": "claude",
+    "anthropic": "claude",
 }
 
 
 # The config vendor whose key each backend module reads.
-KEY_VENDORS = {"gemini": "gemini", "openai": "openai", "qwen": "dashscope"}
+KEY_VENDORS = {"gemini": "gemini", "openai": "openai", "qwen": "dashscope", "claude": "anthropic"}
 
 
 def live_missing_key(spec: str | None, config) -> str | None:

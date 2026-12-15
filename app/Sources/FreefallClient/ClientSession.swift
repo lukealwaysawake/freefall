@@ -288,6 +288,9 @@ public final class ClientSession {
         send(EventType.liveStart, LiveStart(provider: provider))
     }
 
+    /// One utterance recognized on this Mac, for a text-input live model.
+    public func sendLiveText(_ text: String) { send(EventType.liveText, ["text": text]) }
+
     public func stopLive() {
         send(EventType.liveStop, [String: String]())
         voice.flush()

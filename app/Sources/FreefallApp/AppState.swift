@@ -74,6 +74,8 @@ final class AppState: ObservableObject {
     /// Language of that recognizer, e.g. "ko-KR".
     @Published var speechLanguage: String { didSet { defaults.set(speechLanguage, forKey: "speechLanguage"); speech = nil } }
     var speech: LocalSpeech?
+    /// Claude Live's listener while Live is on.
+    var heard: LiveListener?
     /// The recognizer of the talk in progress, nil when the brain transcribes it.
     var talking: LocalSpeech?
     /// The shortcut recorder is waiting for keys: the hot key is off meanwhile.
@@ -143,7 +145,8 @@ final class AppState: ObservableObject {
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeFreefall = d.bool(forKey: "seeFreefall")
         onboarded = d.bool(forKey: "onboarded")
-        liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
+        // Anthropic users get Claude Live until they pick another one: it needs no other key.
+        liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider") ?? (d.string(forKey: "provider") == "Anthropic" ? LiveProviders.claude : nil))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         tasks = HistoryStore.load()
     }
@@ -345,15 +348,27 @@ final class AppState: ObservableObject {
         if listening { stopListening() }
         mic.onBuffer = nil
         mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
-        mic.onChunk = { [weak self] c in
-            guard let self, self.live else { return }
-            self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
+        if LiveProviders.textInput(LiveProviders.forApp(liveProvider)) {
+            // Claude: speech becomes text on this Mac; only the words go out.
+            guard let listener = liveListener() else { return }
+            listener.onUtterance = { [weak self] t in self?.session?.sendLiveText(t) }
+            mic.onBuffer = { b in listener.append(b) }
+            mic.onChunk = nil
+            heard = listener
+        } else {
+            mic.onChunk = { [weak self] c in
+                guard let self, self.live else { return }
+                self.audioSeq &+= 1
+                self.session?.sendAudio(c, seq: self.audioSeq)
+            }
         }
         do { try mic.start() } catch {
+            heard?.stop()
+            heard = nil
             overlay.model.showError(String(localized: "Microphone unavailable"))
             return
         }
+        heard?.start()
         live = true
         overlay.model.micOpen = true
         liveDetail = String(localized: "Starting")
@@ -361,10 +376,31 @@ final class AppState: ObservableObject {
         overlay.model.set(state: .listening)
     }
 
+    /// The on-device listener Claude Live needs, or nil with the reason shown.
+    func liveListener() -> LiveListener? {
+        let why: String
+        switch LocalSpeech.status {
+        case .authorized:
+            if let l = LiveListener(language: speechLanguage) { return l }
+            why = String(localized: "This Mac has no on-device speech model for this language. Pick another in Settings > Voice.")
+        case .notDetermined:
+            LocalSpeech.requestAccess { _ in }
+            why = String(localized: "Claude Live recognizes speech on this Mac. Allow Speech Recognition, then turn Live on again.")
+        default:
+            why = String(localized: "Claude Live recognizes speech on this Mac. Turn on Freefall in System Settings > Privacy & Security > Speech Recognition.")
+        }
+        liveError = why
+        overlay.model.showError(why)
+        return nil
+    }
+
     func endLive(notify: Bool) {
         guard live else { return }
         live = false
         liveDetail = nil
+        heard?.stop()
+        heard = nil
+        mic.onBuffer = nil
         mic.stop()
         overlay.model.micOpen = false
         if notify { session?.stopLive() }

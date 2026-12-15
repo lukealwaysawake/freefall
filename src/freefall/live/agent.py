@@ -1,8 +1,8 @@
 """The always-on live session: one realtime model hears the user and watches
 the screen; its function calls become Freefall line commands.
 
-    mic PCM ──────────────┐
-    screen frames (≤fps) ─┼─> LiveBackend (Gemini Live / OpenAI Realtime / Qwen)
+    mic PCM (or text) ────┐
+    screen frames (≤fps) ─┼─> LiveBackend (Gemini Live / OpenAI Realtime / Qwen / Claude)
                           │         │ tool calls          │ transcripts, audio
                           │         v                     v
                           │   act / find / check / say / task   -> client bubble, speaker
@@ -195,6 +195,16 @@ class LiveAgent:
     def cancel_tools(self) -> None:
         for t in list(self.tasks):
             t.cancel()
+
+    async def hear(self, text: str) -> None:
+        """A finished utterance the client recognized itself (text-input
+        backends such as Claude): show it, then hand it to the model."""
+        text = text.strip()[:2000]
+        if not text:
+            return
+        self.last_voice_t = self.s.clock.now()  # frames at full rate while it answers
+        await self._on_event(LiveEvent("transcript_in", text=text, final=True))
+        await self.backend.send_text(text)
 
     def feed_audio(self, pcm: bytes) -> None:
         """Client mic PCM16 24 kHz. Never blocks the receive loop."""

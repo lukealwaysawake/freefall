@@ -94,9 +94,28 @@ public final class VoicePlayer {
 
     public init() {}
 
+    /// Until when the agent's voice is audible (plus a short tail), for any
+    /// player: a recognizer listening on the mic ignores that span, so the
+    /// agent never hears itself.
+    static let gate = NSLock()
+    nonisolated(unsafe) static var until = Date.distantPast
+    public static var speaking: Bool {
+        gate.lock(); defer { gate.unlock() }
+        return Date() < until
+    }
+    static func extend(by seconds: TimeInterval) {
+        gate.lock(); defer { gate.unlock() }
+        until = max(until, Date()) + seconds
+    }
+    static func silence() {
+        gate.lock(); defer { gate.unlock() }
+        until = Date() + 0.3
+    }
+
     public func play(_ pcm: Data) {
         let n = pcm.count / 2
         guard n > 0, let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n)) else { return }
+        Self.extend(by: Double(n) / 24_000 + (Self.speaking ? 0 : 0.4))
         buf.frameLength = AVAudioFrameCount(n)
         var samples = [Int16](repeating: 0, count: n)
         _ = samples.withUnsafeMutableBytes { pcm.copyBytes(to: $0) }
@@ -116,6 +135,7 @@ public final class VoicePlayer {
     /// Barge-in: drop whatever is still queued.
     public func flush() {
         guard started else { return }
+        Self.silence()
         node.stop()
         node.play()
     }
