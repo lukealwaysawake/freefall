@@ -52,7 +52,12 @@ CONFIRM_COMBOS = [
     {"cmd", "option", "escape"},
     {"cmd", "control", "q"},
 ]
-SAFE_KEYS = {"up", "down", "left", "right", "tab", "escape", "pageup", "pagedown", "home", "end", "space"}
+# Single keys that edit text or move around. Delete and Forward Delete are
+# here because the word "delete" in the key's name used to make the offline
+# checker ask before every backspace; with a modifier (cmd+delete moves a file
+# to the Trash) they are still checked.
+SAFE_KEYS = {"up", "down", "left", "right", "tab", "escape", "pageup", "pagedown", "home", "end", "space",
+             "delete", "forwarddelete"}
 # Navigation / clipboard / view combos that cannot send, delete or buy anything.
 SAFE_COMBOS = [
     {"cmd", "l"}, {"cmd", "t"}, {"cmd", "f"}, {"cmd", "c"}, {"cmd", "a"}, {"cmd", "z"},

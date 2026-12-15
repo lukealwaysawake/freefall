@@ -9,16 +9,17 @@ import Testing
         #expect(BrainLaunch.spec(provider: "Local", model: "llava") == "ollama:llava")
         #expect(BrainLaunch.spec(provider: "Demo", model: "") == "fake:demo")
         #expect(BrainLaunch.spec(provider: "openai", model: "gpt-6-luna") == "openai:gpt-6-luna")
-        #expect(BrainLaunch.keyAccounts == ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"])
+        #expect(BrainLaunch.keyAccounts == ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "TYPESAFE_API_KEY"])
         #expect(BrainLaunch.provider(named: "Demo").keyAccount == nil)
     }
 
     @Test func brainGetsTheSelectedProvidersKeyNotEveryKey() {
         #expect(BrainLaunch.brainKeyAccounts(provider: "OpenRouter", liveProvider: "gemini-live:gemini-4-live")
-            == ["OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"])
+            == ["OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "TYPESAFE_API_KEY"])
         #expect(BrainLaunch.brainKeyAccounts(provider: "Anthropic", liveProvider: "openai-realtime:gpt-realtime")
-            == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"])
-        #expect(BrainLaunch.brainKeyAccounts(provider: "Demo", liveProvider: "gemini-live:x") == ["GEMINI_API_KEY", "OPENAI_API_KEY"])
+            == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "TYPESAFE_API_KEY"])
+        #expect(BrainLaunch.brainKeyAccounts(provider: "Demo", liveProvider: "gemini-live:x")
+            == ["GEMINI_API_KEY", "OPENAI_API_KEY", "TYPESAFE_API_KEY"])
         #expect(!BrainLaunch.brainKeyAccounts(provider: "OpenAI", liveProvider: "openai:x").contains("OPENROUTER_API_KEY"))
     }
 

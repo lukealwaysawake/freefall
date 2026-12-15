@@ -45,6 +45,17 @@ def test_confirmation_cannot_be_split_or_padded():
     assert run(gate.check(parse_line("move 1 1"))).action == "allow"
 
 
+def test_backspace_is_editing_but_cmd_delete_is_still_checked():
+    # The offline checker matched the word "delete" in the key name and asked
+    # before every backspace; with a modifier it can trash a file, so it asks.
+    from freefall.decide.local import LocalDecider
+
+    gate = SafetyGate(LocalDecider())
+    for line in ("press delete", "press backspace", "press forwarddelete"):
+        assert run(gate.check(parse_line(line))).action == "allow", line
+    assert run(gate.check(parse_line("press cmd+delete"))).action == "confirm"
+
+
 def test_safe_commands_skip_decider():
     d = FakeDecider()
     gate = SafetyGate(d)

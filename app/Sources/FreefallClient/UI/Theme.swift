@@ -96,6 +96,8 @@ public enum Theme {
         public static let restOffset = CGSize(width: 24, height: 20)
         public static let breathPeriod: Double = 3.6
         public static func flightDuration(_ d: CGFloat) -> Double { min(max(Double(d) / 900, 0.55), 1.2) }
+        /// Alongside an action: there and done before the app has reacted.
+        public static func quickFlightDuration(_ d: CGFloat) -> Double { min(max(Double(d) / 2400, 0.16), 0.32) }
         public static func arcLift(_ d: CGFloat) -> CGFloat { min(d * 0.22, 110) }
         public static let trailSamples = 12
         public static let trailStep: Double = 0.022

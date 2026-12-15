@@ -8,6 +8,7 @@ import SwiftUI
 // utility around it (popover, onboarding, settings, history).
 //
 //   Freefall.app                      normal launch
+//   FreefallApp --import-key NAME < file   save one API key (Settings > Models names) from stdin
 //   FreefallApp --shot popover|onboarding|settings|history [--theme light|dark] [--frame-file PATH]
 //                                     render one window with sample data for screenshots
 //                                     (no brain connection, no microphone, no prompts)
@@ -314,7 +315,28 @@ final class ModifierTalkKey {
 
 let argv = CommandLine.arguments
 let app = NSApplication.shared
-if let i = argv.firstIndex(of: "--shot"), i + 1 < argv.count {
+if let i = argv.firstIndex(of: "--import-key"), i + 1 < argv.count {
+    // `Freefall --import-key TYPESAFE_API_KEY < file`: save a key from stdin
+    // into the Keychain as Freefall itself, so the value never appears in a
+    // command line and Freefall can read it back without a Keychain prompt.
+    let account = argv[i + 1]
+    guard BrainLaunch.keyAccounts.contains(account) else {
+        FileHandle.standardError.write(Data("unknown key \(account); known: \(BrainLaunch.keyAccounts.joined(separator: ", "))\n".utf8))
+        exit(2)
+    }
+    let raw = String(decoding: FileHandle.standardInput.readDataToEndOfFile().prefix(8192), as: UTF8.self)
+    let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !value.isEmpty, !value.contains(where: \.isNewline), value.count <= 4096 else {
+        FileHandle.standardError.write(Data("expected one key on stdin\n".utf8))
+        exit(2)
+    }
+    guard KeychainStore.save(value, account: account) else {
+        FileHandle.standardError.write(Data("could not save \(account) to the Keychain\n".utf8))
+        exit(1)
+    }
+    print("saved \(account) in the Keychain")
+    exit(0)
+} else if let i = argv.firstIndex(of: "--shot"), i + 1 < argv.count {
     Shots.run(name: argv[i + 1], argv: argv)
 } else {
     let delegate = AppDelegate()

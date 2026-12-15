@@ -24,10 +24,10 @@ QUESTIONS = [
 @contextmanager
 def mock_http(handler):
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    # Decisions uses the pooled client from providers._http; Jev opens its own.
+    # Decisions and Jev use the pooled client from providers._http.
     with patch("httpx.AsyncClient", return_value=client), patch(
         "freefall.decide.openai_decisions.client", return_value=client
-    ):
+    ), patch("freefall.decide.jev.client", return_value=client):
         yield client
 
 
@@ -76,6 +76,8 @@ class AdapterTests(IsolatedAsyncioTestCase):
     async def test_jev(self):
         def handle(request):
             body = json.loads(request.content)
+            # Images are experimental at TypeSafe: without this header it answers 400.
+            self.assertEqual(request.headers.get("TypeSafe-Danger-Zone-Images"), "true")
             self.assertEqual(body["questions"]["done"]["type"], "noul")
             self.assertEqual(
                 body["assets"][body["state"]["frames"][0]]["data_base64"], "YWJj"
@@ -89,6 +91,16 @@ class AdapterTests(IsolatedAsyncioTestCase):
                 QUESTIONS[:1], images=[FRAME]
             )
         self.assertEqual(result[0].probability, 0.9)
+
+    async def test_jev_text_only_sends_no_image_header(self):
+        def handle(request):
+            self.assertNotIn("TypeSafe-Danger-Zone-Images", request.headers)
+            self.assertNotIn("assets", json.loads(request.content))
+            return httpx.Response(200, json={"answers": {"done": {"type": "noul", "noul": 0.2}}})
+
+        with mock_http(handle):
+            result = await JevDecider(api_key="test").decide(QUESTIONS[:1], text="Task: x")
+        self.assertEqual(result[0].probability, 0.2)
 
     async def test_invalid_and_empty(self):
         d = OpenAIDecisions()

@@ -65,7 +65,7 @@ CONFIG_PATHS = [USER_CONFIG, PROJECT_CONFIG]
 # Never taken from ./freefall.toml (a folder you merely run in): they choose
 # where keys, frames and logs go, which env vars are sent as keys, or relax safety.
 PROJECT_DENIED = frozenset({
-    "keys", "base_urls", "risk_check", "risk_threshold", "risk_timeout_s", "decider", "dry_run",
+    "keys", "base_urls", "risk_check", "risk_threshold", "risk_timeout_s", "decider", "check_decider", "dry_run",
     "pointer", "dexter_url", "dexter_allow_cleartext", "pointer_guard_box", "runs_dir", "data_dir",
     "log_sessions", "exclude_bundle_ids", "allow_cleartext", "stt", "grounder",
 })
@@ -80,6 +80,11 @@ class ConfigError(ValueError):
 class Config:
     provider: str = "openrouter:google/gemini-3.1-flash-lite"
     decider: str = "openai:gpt-6-luna"
+    # The planner's own checks (is the task done, is the plan stale, which
+    # element did the user mean). "auto": TypeSafe Jev when TYPESAFE_API_KEY
+    # is set (fast, sees the screenshot), else the same as `decider`. The
+    # safety gate always uses `decider`, so a click never waits on the network.
+    check_decider: str = "auto"
     dry_run: bool = True
 
     # capture

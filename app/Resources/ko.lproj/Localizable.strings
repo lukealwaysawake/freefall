@@ -71,7 +71,7 @@
 "Input mode" = "입력 방식";
 "Key" = "키";
 "Keys" = "키";
-"Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment." = "키는 로그인 키체인에 저장돼요. Freefall은 고른 모델의 키(음성용 OpenAI 키 포함)를 이 Mac에서 직접 띄우는 브레인에만 프로세스 환경 변수로 넘겨요. 네트워크로 보내거나 파일, 로그에 남기지 않아요. 키를 저장하거나 모델을 바꾸면 그 브레인이 다시 시작돼요. 직접 띄웠거나 원격에 있는 브레인은 자기 환경 변수를 써요.";
+"Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice, and the TypeSafe key, for done checks) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment." = "키는 로그인 키체인에 저장돼요. Freefall은 고른 모델의 키(음성용 OpenAI 키, 완료 확인용 TypeSafe 키 포함)를 이 Mac에서 직접 띄우는 브레인에만 프로세스 환경 변수로 넘겨요. 네트워크로 보내거나 파일, 로그에 남기지 않아요. 키를 저장하거나 모델을 바꾸면 그 브레인이 다시 시작돼요. 직접 띄웠거나 원격에 있는 브레인은 자기 환경 변수를 써요.";
 "Language" = "언어";
 "Let Freefall hear you" = "Freefall이 듣게 하기";
 "Let Freefall see your screen" = "Freefall이 화면을 보게 하기";
@@ -225,3 +225,4 @@
 "A search page with three results about Jev." = "Jev 검색 결과가 세 개 있는 페이지예요.";
 "Write the meeting notes in Notes" = "메모 앱에 회의 내용 정리해 줘";
 "Freefall needs Accessibility to work in apps. Turn it on in System Settings > Privacy & Security > Accessibility, then ask again." = "앱을 조작하려면 손쉬운 사용 권한이 필요해요. 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 Freefall을 켠 뒤 다시 말해 주세요.";
+"Optional. With a TypeSafe key, Freefall asks Jev whether a task is done (about 0.25 s), sending it the screenshot of the app it works in and your request, instead of spending another model turn on it. The safety check stays on this Mac." = "선택 사항이에요. TypeSafe 키가 있으면 Freefall이 작업이 끝났는지 Jev에게 물어봐요(약 0.25초). 이때 작업 중인 앱의 스크린샷과 요청을 보내고, 모델 턴을 한 번 더 쓰지 않아요. 안전 확인은 이 Mac 안에서 그대로 해요.";

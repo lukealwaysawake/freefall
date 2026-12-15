@@ -15,7 +15,7 @@ from ..config import Config, split_spec
 from ..providers import instantiate
 from .base import Answer, Decider, Question
 
-__all__ = ["get_decider", "Answer", "Decider", "Question", "DECIDERS"]
+__all__ = ["get_decider", "check_spec", "Answer", "Decider", "Question", "DECIDERS"]
 
 DECIDERS: dict[str, str] = {
     "local": "local",
@@ -42,3 +42,12 @@ def get_decider(spec: str, config: Config | None = None) -> Decider:
     except ModuleNotFoundError as exc:
         raise ValueError(f"decider {kind!r} is not available in this build ({exc.name})") from exc
     return instantiate(module, "Decider", rest, config)
+
+
+def check_spec(config: Config) -> str:
+    """The decider spec for the planner's own checks (Config.check_decider):
+    "auto" is Jev when a TypeSafe key is set, else the safety decider."""
+    spec = (config.check_decider or "auto").strip()
+    if spec.lower() == "auto":
+        return "jev" if config.api_key("typesafe") else config.decider
+    return spec

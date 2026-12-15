@@ -7,7 +7,14 @@ from uuid import uuid4
 
 import httpx
 
+from ..providers._http import client
 from .structured import answers, levels, validate
+
+# Images are an experimental TypeSafe feature: requests that carry them must
+# say so, or the API refuses them (400).
+IMAGES_HEADER = {"TypeSafe-Danger-Zone-Images": "true"}
+# A done check that is not back in time is skipped, never waited on.
+TIMEOUT = httpx.Timeout(connect=5.0, read=6.0, write=6.0, pool=5.0)
 
 
 class JevDecider:
@@ -37,6 +44,7 @@ class JevDecider:
             items[q.name] = item
         evidence = {"text": text, "context": state or {}}
         body = {"model": self.model, "state": evidence, "questions": items}
+        headers = {"Authorization": f"Bearer {key}"}
         if images:
             assets = {
                 str(uuid4()): {
@@ -48,19 +56,18 @@ class JevDecider:
             }
             evidence["frames"] = list(assets)
             body["assets"] = assets
-        async with httpx.AsyncClient(timeout=30) as client:
-            response = await client.post(
-                f"{self.base_url}/systemone",
-                json=body,
-                headers={"Authorization": f"Bearer {key}"},
-            )
-            response.raise_for_status()
-            rows = []
-            for name, row in response.json()["answers"].items():
-                if row["type"] == "noul":
-                    row = {"type": "predicate", "probability": row["noul"]}
-                rows.append(dict(row, name=name))
-            return answers(questions, rows, self.name, start)
+            headers.update(IMAGES_HEADER)
+        # The pooled client keeps the TLS session between checks (~0.1-0.3 s each).
+        response = await client(self.base_url).post(
+            f"{self.base_url}/systemone", json=body, headers=headers, timeout=TIMEOUT
+        )
+        response.raise_for_status()
+        rows = []
+        for name, row in response.json()["answers"].items():
+            if row["type"] == "noul":
+                row = {"type": "predicate", "probability": row["noul"]}
+            rows.append(dict(row, name=name))
+        return answers(questions, rows, self.name, start)
 
 
 def create(model, config):

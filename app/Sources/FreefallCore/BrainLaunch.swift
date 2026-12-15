@@ -38,18 +38,24 @@ public enum BrainLaunch {
                  defaultModel: "demo", keyHint: "A scripted model for a first look: no key, no network"),
     ]
 
+    /// Optional TypeSafe key: with it the brain asks Jev whether a task is done
+    /// (about 0.25 s, from the screenshot), instead of spending another model
+    /// turn on it. The safety check stays on this Mac either way.
+    public static let checkerKeyAccount = "TYPESAFE_API_KEY"
+
     /// Every Keychain account the app can store (Settings > Models > API keys).
-    public static var keyAccounts: [String] { providers.compactMap(\.keyAccount) }
+    public static var keyAccounts: [String] { providers.compactMap(\.keyAccount) + [checkerKeyAccount] }
 
     /// The accounts handed to the brain the app starts: the selected
-    /// provider's key, the Live model's key, and the OpenAI key, which the
+    /// provider's key, the Live model's key, the OpenAI key, which the
     /// brain uses for push-to-talk speech-to-text and the safety checker (it
-    /// falls back to an offline checker without one). Other saved keys stay
-    /// in the Keychain.
+    /// falls back to an offline checker without one), and the TypeSafe key
+    /// for done checks. Only saved keys are passed; other saved keys stay in
+    /// the Keychain.
     public static func brainKeyAccounts(provider name: String, liveProvider: String) -> [String] {
         let liveKey = LiveProviders.keyAccount(for: liveProvider)
         var out: [String] = []
-        for a in [provider(named: name).keyAccount, liveKey, "OPENAI_API_KEY"].compactMap({ $0 }) where !out.contains(a) {
+        for a in [provider(named: name).keyAccount, liveKey, "OPENAI_API_KEY", checkerKeyAccount].compactMap({ $0 }) where !out.contains(a) {
             out.append(a)
         }
         return out

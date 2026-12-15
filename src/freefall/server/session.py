@@ -14,7 +14,7 @@ from ..audio.stt import make_stt
 from ..brain import BrainConfig
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
-from ..decide import Question, get_decider
+from ..decide import Question, check_spec, get_decider
 from ..providers import get_provider
 from ..tasks import TaskStore
 from ..elements import ElementStore
@@ -351,11 +351,15 @@ class Session:
         """planning=True: the provider writes the lines (a task), not the owner (`act`)."""
         cfg = self.cfg
         decision = get_decider(decider or cfg.decider, cfg)
+        # Done/replan/target checks may use a faster decider than the safety
+        # gate (Config.check_decider); a decider named by the caller is used for both.
+        spec = check_spec(cfg)
+        check = decision if decider or spec == cfg.decider else get_decider(spec, cfg)
         sink = WireSink(self, scripted=planning and scripted(provider or cfg.provider))
         sink.held.keys = list(self.state.get("held", []))
         b = SessionBrain(
             provider=get_provider(provider or cfg.provider, cfg),
-            decider=decision,
+            decider=check,
             ring=self.ring,
             executor=sink,
             clock=self.clock,

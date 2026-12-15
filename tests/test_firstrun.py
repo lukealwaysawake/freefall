@@ -88,6 +88,24 @@ def test_serve_says_where_the_key_came_from(monkeypatch):
     assert serve_notes(Config(provider="openrouter:x/y", decider="local"))[0].endswith("from this environment")
 
 
+def test_done_checks_use_jev_only_with_a_typesafe_key(monkeypatch):
+    _clear_keys(monkeypatch)
+    cfg = Config(provider="fake:demo", decider="local")
+    assert serve_notes(cfg) == [] and cfg.check_decider == "local"  # no key: same as the gate
+    monkeypatch.setenv("TYPESAFE_API_KEY", "ts-" + "x" * 20)
+    monkeypatch.setenv("FREEFALL_APP_KEYS", "TYPESAFE_API_KEY")
+    cfg = Config(provider="fake:demo", decider="local")
+    notes = serve_notes(cfg)
+    assert cfg.check_decider == "jev" and cfg.decider == "local"
+    assert notes == ["done checks use jev (TYPESAFE_API_KEY from Freefall.app (Keychain))"]
+    # The gate keeps the offline decider; the planner's checks get Jev.
+    b = Session(cfg).brain(planning=True)
+    assert b.decider.name.startswith("typesafe:") and b.gate.decider.name == "local"
+    monkeypatch.delenv("TYPESAFE_API_KEY")
+    cfg = Config(provider="fake:demo", decider="local", check_decider="jev")
+    assert serve_notes(cfg) == ["done checker jev has no key, using local"] and cfg.check_decider == "local"
+
+
 def test_serve_without_key_says_who_should_supply_it(monkeypatch):
     _clear_keys(monkeypatch)
     monkeypatch.setenv("FREEFALL_APP_KEYS", "")  # started by the app, nothing saved

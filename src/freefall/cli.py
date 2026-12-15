@@ -377,7 +377,15 @@ async def _run_async(args, cfg: Config) -> int:
         out(f"decider {decider_spec}: key missing, using offline 'local' decider")
         decider_spec = "local"
     decider = get_decider(decider_spec, cfg)
-    out(f"provider={provider.name} decider={getattr(decider, 'name', decider_spec)}")
+    from .decide import check_spec
+
+    check_name = check_spec(cfg)
+    if check_name == cfg.decider or not _vendor_has_key(cfg, check_name):
+        checker = decider
+    else:
+        checker = get_decider(check_name, cfg)
+    out(f"provider={provider.name} decider={getattr(decider, 'name', decider_spec)} "
+        f"checks={getattr(checker, 'name', check_name)}")
     tele.event("session", version=__version__, live=live, provider=provider.name, decider=decider_spec,
                config={k: v for k, v in cfg.public_dict().items() if k not in {"key_envs", "base_urls"}})
 
@@ -406,7 +414,7 @@ async def _run_async(args, cfg: Config) -> int:
     from .act.ax import element_chain
 
     brain = Brain(
-        provider=provider, decider=decider, ring=ring, executor=executor, gate=gate, clock=clock,
+        provider=provider, decider=checker, ring=ring, executor=executor, gate=gate, clock=clock,
         telemetry=tele, tasks=tasks, killswitch=killswitch, printer=out, cursor=cursor_position,
         ax_chain=element_chain,
         config=BrainConfig(max_turns=cfg.max_turns, max_seconds=cfg.max_seconds, max_tokens=cfg.max_tokens,
@@ -686,11 +694,23 @@ def build_parser() -> argparse.ArgumentParser:
 
 def serve_notes(cfg: Config) -> list[str]:
     """Adjust cfg for an unattended brain and say what changed, in plain words."""
+    from .decide import check_spec
+
     notes = []
     if not _vendor_has_key(cfg, cfg.decider):
         notes.append(f"safety checker {cfg.decider} has no key, using the offline 'local' checker")
         cfg.decider = "local"
     from_app = os.environ.get(APP_KEYS_ENV)
+    check = check_spec(cfg)
+    if check != cfg.decider:
+        if _vendor_has_key(cfg, check):
+            src = cfg.api_key_source(_key_vendor(check) or "")
+            where = " from Freefall.app (Keychain)" if src and src in (from_app or "").split(",") else ""
+            notes.append(f"done checks use {check}" + (f" ({src}{where})" if src else ""))
+        else:
+            notes.append(f"done checker {check} has no key, using {cfg.decider}")
+            check = cfg.decider
+    cfg.check_decider = check
     key_vendor = _key_vendor(cfg.provider)
     if not _vendor_has_key(cfg, cfg.provider):
         env = KEY_ENV_FOR.get(key_vendor or "", f"a {key_vendor} key")
@@ -759,7 +779,8 @@ def cmd_serve(args):
             print(f"error: {exc}", file=sys.stderr)
             return 2
     print(f"brain listening on ws://{args.host}:{args.port}/v1/session "
-          f"(provider={cfg.provider} decider={cfg.decider}); clients authenticate with the token in "
+          f"(provider={cfg.provider} decider={cfg.decider} checks={cfg.check_decider}); clients authenticate "
+          "with the token in "
           f"{token_path(args.port)}", flush=True)
     # SIGTERM (the app quitting) unwinds like Ctrl-C, so the token file is removed.
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(0)))

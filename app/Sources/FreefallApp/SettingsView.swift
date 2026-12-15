@@ -224,7 +224,11 @@ struct SettingsView: View {
                     }
                 }
                 if saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(.red) }
-                Text("Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
+                if keyAccount == BrainLaunch.checkerKeyAccount {
+                    Text("Optional. With a TypeSafe key, Freefall asks Jev whether a task is done (about 0.25 s), sending it the screenshot of the app it works in and your request, instead of spending another model turn on it. The safety check stays on this Mac.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
+                Text("Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice, and the TypeSafe key, for done checks) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             .id(keySaved)

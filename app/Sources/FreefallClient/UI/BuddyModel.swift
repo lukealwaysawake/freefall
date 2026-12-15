@@ -276,7 +276,8 @@ public final class BuddyModel: ObservableObject {
     public func draw(_ i: Ink) { ink.append(i) }
 
     /// Fly the tip to a global point; `then` runs 50 ms after landing (the click).
-    public func fly(to target: CGPoint, then: (() -> Void)? = nil) {
+    /// `quick`: a short dart, for flights that run alongside an action.
+    public func fly(to target: CGPoint, quick: Bool = false, then: (() -> Void)? = nil) {
         let t = Self.now
         if Theme.Motion.reduce {
             pose.tip = target
@@ -284,7 +285,7 @@ public final class BuddyModel: ObservableObject {
             if let then { landing.append((t + 0.15, then)) }
             return
         }
-        flight = Flight.plan(from: pose.tip, to: target, at: t)
+        flight = Flight.plan(from: pose.tip, to: target, at: t, quick: quick)
         if let then, let f = flight { landing.append((f.startTime + f.duration + 0.05, then)) }
     }
 

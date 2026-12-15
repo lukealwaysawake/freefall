@@ -15,6 +15,7 @@ public struct SessionConfig {
     /// Without an overlay (freefall-client), confirmations are answered by this policy.
     public var autoConfirm: Bool? = nil
     public var staleMs: Double = 1500
+    /// Show the Drop flying to each target (it never delays the action).
     public var flyBeforeActing = true
     /// Stop a running command when the user touches the mouse or keyboard.
     /// nil = by mode: on for drive and dry-run, off for background (the user
@@ -567,7 +568,9 @@ public final class ClientSession {
             }
             return
         }
-        // The Drop flies to the target first; the action fires on landing.
+        // The Drop darts to the target while the action runs: showing where it
+        // acts never delays the action (waiting for it to land cost 0.6-1.2 s
+        // per command).
         var target: CGPoint?
         if let pt = command.point, let m = mapping {
             let g = m.toGlobal(Double(pt.x), Double(pt.y))
@@ -582,11 +585,8 @@ public final class ClientSession {
                 }
             }
         }
-        if let o = overlay, let t = target, config.flyBeforeActing {
-            o.model.fly(to: t) { run() }
-        } else {
-            run()
-        }
+        if let o = overlay, let t = target, config.flyBeforeActing { o.model.fly(to: t, quick: true) }
+        run()
     }
 
     /// What the brain gets for one command: `error` and `observed` only,
@@ -609,11 +609,8 @@ public final class ClientSession {
                 }
             }
         }
-        if let o = overlay, let c = entry.snapshot.center, config.flyBeforeActing {
-            o.model.fly(to: CGPoint(x: c.x, y: c.y)) { run() }
-        } else {
-            run()
-        }
+        if let o = overlay, let c = entry.snapshot.center, config.flyBeforeActing { o.model.fly(to: CGPoint(x: c.x, y: c.y), quick: true) }
+        run()
     }
 
     func commandResult(_ cmd: WireCommand, _ out: ExecOutcome) -> CommandResult {
