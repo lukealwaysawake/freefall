@@ -256,9 +256,6 @@ public enum CommandParser {
             guard let first = tokens.first else { return bad("press needs KEY[+KEY]") }
             let combo = rest.contains("+") ? Keys.parseCombo(rest.replacingOccurrences(of: " ", with: "")) : Keys.parseCombo(first)
             guard let keys = combo else { return bad("unknown key in '\(rest)'") }
-            if keys.filter({ !Keys.isModifier($0) }).count > 1 {
-                return bad("press takes one key plus modifiers; use type for text")
-            }
             return ok(.press(keys: keys))
         case "hold", "release":
             guard let first = tokens.first else { return bad("\(verb) needs KEY") }

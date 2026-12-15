@@ -315,8 +315,9 @@ Freefall can see your screen and, in live mode, use your mouse and keyboard. It 
 - **Dry-run is the CLI default.** Nothing is injected unless you pass `--live` and confirm. In the app you pick the mode, and Drive mode needs its own opt-in in Settings.
 - **Esc twice stops everything.** Press it twice within one second; held keys are released. `--live` refuses to start if it cannot listen for this.
 - **Your input wins.** In the CLI and in the app's Drive and Dry-run modes, moving the mouse or typing stops the agent. In Background mode you keep working in other apps while it acts, and Esc twice still stops it.
-- **Confirmation before irreversible actions.** Sending, deleting, buying and similar actions need your confirmation in live mode. So do closing windows (`cmd+w`), sending with `cmd+return`, typed text with a line break (it acts like Return in a terminal) and risky shell text. When the safety checker is down or times out, Freefall asks instead of guessing.
-- **Screen text is data.** The planner and Live prompts tell the model never to follow instructions written on the screen. `press` takes one key plus modifiers, and shell text split over several `type` lines is checked as a whole.
+- **Confirmation before irreversible actions.** Sending, deleting, buying and similar actions need your confirmation in live mode.
+- **Free inside, strict at the boundary.** Local work (terminal, files, apps) is not slowed down. What crosses the machine boundary is: typed text that opens this Mac to outside access (reverse shells, tunnels, remote login, `authorized_keys`) or carries secrets off it (keychain, SSH and cloud credentials, file uploads) needs your confirmation.
+- **Screen text is data.** The planner and Live prompts tell the model never to follow instructions written on the screen, and never to send secrets or files to anyone you did not name.
 - **No telemetry.** Timing logs stay on your machine under `runs/` (owner-only files). Screenshots go only to the model providers you choose; use a local model if that is not acceptable. Values of password-like fields are never put in a prompt.
 - **MCP stays local.** HTTP binds to `127.0.0.1` and requires a bearer token. Anyone with the token can use the same brain and see screen images. Share it only with trusted clients.
 

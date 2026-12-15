@@ -64,14 +64,6 @@ import Testing
         #expect(CommandParser.parse("click1 2") == nil)
     }
 
-    @Test func pressTakesOneMainKey() {
-        // Same rule as the Python parser: chords of main keys would type or click past the safety gate.
-        for line in ["press tab+tab+space", "press s+u+d+o", "press cmd+a+q"] {
-            #expect(rejected(line) != nil, "\(line)")
-        }
-        #expect(cmd("press cmd+shift+t") == .press(keys: ["cmd", "shift", "t"]))
-    }
-
     @Test func rejections() {
         #expect(rejected("click 2000 10", w: 1280, h: 800) == "point 2000,10 outside screenshot")
         #expect(rejected("click 10 20 x5") == "click count must be 1-3")
