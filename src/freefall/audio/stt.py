@@ -54,7 +54,9 @@ class OpenAITranscription:
         )
         self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
-            raise RuntimeError(f"STT HTTP {resp.status_code}: {resp.text[:200]}")
+            from ..redact import redact
+
+            raise RuntimeError(f"STT HTTP {resp.status_code}: {redact(resp.text[:200], [self._key])}")
         return (resp.json().get("text") or "").strip()
 
 

@@ -68,10 +68,12 @@ fi
 echo "    brain installed (pinned dependencies)"
 
 # Tell the app where its brain is. Paths only, never keys.
+# Owner-only: the app runs the Python this file names.
 SUPPORT="$HOME/Library/Application Support/Freefall"
 mkdir -p "$SUPPORT"
-"$VENV/bin/python" -c 'import json, sys; json.dump({"python": sys.argv[1], "root": sys.argv[2]}, open(sys.argv[3], "w"), indent=2)' \
-  "$VENV/bin/python" "$ROOT" "$SUPPORT/brain.json"
+chmod 700 "$SUPPORT"
+(umask 077 && "$VENV/bin/python" -c 'import json, os, sys; json.dump({"python": sys.argv[1], "root": sys.argv[2]}, open(sys.argv[3], "w"), indent=2); os.chmod(sys.argv[3], 0o600)' \
+  "$VENV/bin/python" "$ROOT" "$SUPPORT/brain.json")
 echo "    recorded in $SUPPORT/brain.json"
 
 # ---------------------------------------------------------------- Swift app

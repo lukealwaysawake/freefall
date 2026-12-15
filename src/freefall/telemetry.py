@@ -7,6 +7,7 @@ sizes and timestamps. Typed text is stored, so treat runs/ as private.
 from __future__ import annotations
 
 import json
+import os
 import time
 import uuid
 from pathlib import Path
@@ -24,9 +25,11 @@ class Telemetry:
         self._fh = None
         if enabled:
             d = Path(runs_dir)
-            d.mkdir(parents=True, exist_ok=True)
+            d.mkdir(mode=0o700, parents=True, exist_ok=True)
             self.path = d / f"{self.session_id}.jsonl"
-            self._fh = self.path.open("a", encoding="utf-8")
+            # Prompts, typed text and model output: owner-only (0600).
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            self._fh = os.fdopen(fd, "a", encoding="utf-8")
 
     def event(self, type_: str, **fields: Any) -> None:
         if not self._fh:

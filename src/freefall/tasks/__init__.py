@@ -1,6 +1,7 @@
 """Task store (SQLite): active / queued / done tasks, notes and history."""
 from __future__ import annotations
 
+import os
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -41,7 +42,10 @@ class Task:
 class TaskStore:
     def __init__(self, path: str | Path = ":memory:", session: str = ""):
         if str(path) != ":memory:":
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # Task titles and notes can hold what the user asked for: owner-only.
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
+            os.chmod(path, 0o600)
         self.db = sqlite3.connect(str(path))
         self.db.executescript(SCHEMA)
         self.session = session

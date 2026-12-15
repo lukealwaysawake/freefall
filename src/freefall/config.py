@@ -3,6 +3,15 @@
 Lookup order (later wins): defaults, ~/.config/freefall/config.toml,
 ./freefall.toml, environment (FREEFALL_*), CLI flags.
 
+./freefall.toml comes from whatever folder you run in, so it may only set
+harmless options (models, capture, timing). Settings that decide where keys,
+screenshots and logs go, or how strict safety is, are ignored there with a
+warning: put them in ~/.config/freefall/config.toml or pass --config.
+
+Base URLs must use https (or wss) unless they point at this Mac; set
+allow_cleartext = true in your own config (or FREEFALL_ALLOW_CLEARTEXT=1) for
+a trusted LAN server.
+
 API keys are never stored in config. Config only names the environment
 variable that holds each key, so `secret-run exec --use NAME` style injection
 works without the key touching disk.
@@ -10,10 +19,12 @@ works without the key touching disk.
 from __future__ import annotations
 
 import os
+import sys
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 # vendor -> env var names tried in order
 DEFAULT_KEY_ENVS: dict[str, list[str]] = {
@@ -47,10 +58,22 @@ FREEFALL_ENVS = {
     "FREEFALL_DEXTER_ALLOW_CLEARTEXT": "dexter_allow_cleartext",
 }
 
-CONFIG_PATHS = [
-    Path.home() / ".config" / "freefall" / "config.toml",
-    Path("freefall.toml"),
-]
+USER_CONFIG = Path.home() / ".config" / "freefall" / "config.toml"
+PROJECT_CONFIG = Path("freefall.toml")
+CONFIG_PATHS = [USER_CONFIG, PROJECT_CONFIG]
+
+# Never taken from ./freefall.toml (a folder you merely run in): they choose
+# where keys, frames and logs go, which env vars are sent as keys, or relax safety.
+PROJECT_DENIED = frozenset({
+    "keys", "base_urls", "risk_check", "risk_threshold", "risk_timeout_s", "decider", "dry_run",
+    "pointer", "dexter_url", "dexter_allow_cleartext", "pointer_guard_box", "runs_dir", "data_dir",
+    "log_sessions", "exclude_bundle_ids", "allow_cleartext", "stt", "grounder",
+})
+LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+
+
+class ConfigError(ValueError):
+    """A config value that is unsafe or of the wrong type."""
 
 
 @dataclass
@@ -111,6 +134,9 @@ class Config:
     log_sessions: bool = False  # serve: write one JSONL timing log per app session to runs_dir
     data_dir: str = str(Path.home() / ".freefall")
 
+    # transport: http:// / ws:// base URLs only for this Mac unless this is set
+    allow_cleartext: bool = False
+
     key_envs: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_KEY_ENVS.items()})
     base_urls: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BASE_URLS))
 
@@ -131,7 +157,10 @@ class Config:
 
     def base_url(self, vendor: str) -> str:
         env = os.environ.get(f"FREEFALL_{vendor.upper().replace('-', '_')}_BASE_URL")
-        return (env or self.base_urls.get(vendor) or "").rstrip("/")
+        url = (env or self.base_urls.get(vendor) or "").rstrip("/")
+        if url:
+            check_base_url(vendor, url, self.allow_cleartext)
+        return url
 
     def set_key_env(self, vendor: str, env_name: str) -> None:
         from .redact import remember_env
@@ -147,17 +176,60 @@ class Config:
         return {f.name: getattr(self, f.name) for f in fields(self)}
 
 
-def _apply(cfg: Config, data: dict[str, Any]) -> None:
+def check_base_url(vendor: str, url: str, allow_cleartext: bool = False) -> None:
+    """Keys, screenshots and audio never travel unencrypted to another machine."""
+    parts = urlsplit(url)
+    if parts.scheme not in {"https", "wss", "http", "ws"} or not parts.hostname:
+        raise ConfigError(f"base URL for {vendor} must be an http(s) or ws(s) URL")
+    if parts.username or parts.password:
+        raise ConfigError(f"base URL for {vendor} must not carry credentials; use the key env var")
+    if parts.scheme in {"http", "ws"} and parts.hostname.lower() not in LOOPBACK and not allow_cleartext:
+        raise ConfigError(
+            f"base URL for {vendor} uses {parts.scheme}:// to {parts.hostname}: keys and screenshots would be "
+            "sent unencrypted. Use https, an SSH tunnel to localhost, or set allow_cleartext = true in "
+            "~/.config/freefall/config.toml (or FREEFALL_ALLOW_CLEARTEXT=1)."
+        )
+
+
+def _typed(current: Any, key: str, value: Any) -> Any:
+    """Reject a value whose type does not match the default (e.g. a string for a list)."""
+    if isinstance(current, bool):
+        ok = isinstance(value, bool)
+    elif isinstance(current, float):
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+        value = float(value) if ok else value
+    elif isinstance(current, int):
+        ok = isinstance(value, int) and not isinstance(value, bool)
+    elif isinstance(current, list):
+        ok = isinstance(value, list) and all(isinstance(v, str) for v in value)
+    elif isinstance(current, str):
+        ok = isinstance(value, str)
+    else:
+        ok = True
+    if not ok:
+        raise ConfigError(f"config {key}: expected {type(current).__name__}, got {type(value).__name__}")
+    return value
+
+
+def _apply(cfg: Config, data: dict[str, Any], source: str = "") -> None:
     names = {f.name for f in fields(cfg)}
+    denied = []
     for key, value in data.items():
         key = key.replace("-", "_")
+        if source == "project" and key in PROJECT_DENIED:
+            denied.append(key)
+            continue
         if key == "keys" and isinstance(value, dict):
             for vendor, env_name in value.items():
                 cfg.set_key_env(vendor, str(env_name))
         elif key == "base_urls" and isinstance(value, dict):
             cfg.base_urls.update({k: str(v) for k, v in value.items()})
         elif key in names:
-            setattr(cfg, key, value)
+            setattr(cfg, key, _typed(getattr(cfg, key), key, value))
+    if denied:
+        print(f"warning: ignored {', '.join(sorted(denied))} from {PROJECT_CONFIG.resolve()}: a config in the "
+              f"folder you run in may not set these. Put them in {USER_CONFIG} or pass --config.",
+              file=sys.stderr)
 
 
 def _coerce(current: Any, raw: str) -> Any:
@@ -178,7 +250,8 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
     for p in paths:
         if p.is_file():
             with p.open("rb") as fh:
-                _apply(cfg, tomllib.load(fh))
+                # An explicit --config is trusted like your own config; ./freefall.toml is not.
+                _apply(cfg, tomllib.load(fh), "" if path else ("project" if p == PROJECT_CONFIG else "user"))
     for f in fields(cfg):
         raw = os.environ.get(f"FREEFALL_{f.name.upper()}")
         if raw is not None and not isinstance(getattr(cfg, f.name), dict):

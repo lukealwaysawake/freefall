@@ -134,6 +134,10 @@ def make_backend(prefer: str = "auto", exclude_bundle_ids: list[str] | None = No
         except Exception as exc:  # pyobjc missing or macOS < 14
             errors.append(f"sck: {exc}")
     if prefer in ("auto", "mss"):
+        if exclude_bundle_ids:
+            # mss captures every window; it cannot honour --exclude-app.
+            errors.append("mss: cannot exclude apps from capture; refusing instead of showing them")
+            raise CaptureError("; ".join(errors))
         try:
             return MSSBackend()
         except Exception as exc:

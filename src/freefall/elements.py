@@ -15,6 +15,7 @@ screenshot does not show reaches a model through the table.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -26,6 +27,15 @@ MAX_WIRE_ELEMENTS = 300  # a table longer than this is refused outright
 MAX_TEXT = 200
 PROMPT_VALUE_CHARS = 60
 TEXT_KEYS = ("title", "label", "placeholder", "id", "value")
+SECRET_NAME = re.compile(
+    r"\bpass(word|code|phrase)?\b|\bpin\b|\bcvv\b|\bcvc\b|security code|\bsecret\b|\btoken\b|api.?key|"
+    r"\botp\b|\b2fa\b|one.time|비밀번호|암호|인증번호", re.I)
+
+
+def _secret_field(el: dict) -> bool:
+    if "secure" in el["role"].lower():
+        return True
+    return any(SECRET_NAME.search(el.get(k, "")) for k in ("title", "label", "placeholder", "id"))
 ACTIONABLE = {
     "AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink",
     "AXDisclosureTriangle", "AXTab", "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXCell", "AXRow",
@@ -133,6 +143,8 @@ def parse_table(data: dict) -> ElementTable:
             v = _clean_text(e.get(k))
             if v:
                 el[k] = v
+        if "value" in el and _secret_field(el):
+            del el["value"]  # never put a password field's contents in a prompt
         if e.get("enabled") is False:
             el["enabled"] = False
         out[n] = el

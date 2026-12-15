@@ -63,10 +63,13 @@ class VoicePipeline:
         t0 = time.perf_counter()
         try:
             answers = await asyncio.wait_for(self.decider.decide(questions, text=text), 5.0)
-            probs = [a.probability for a in answers if a.probability is not None]
-            return (min(probs) if probs else None), (time.perf_counter() - t0) * 1000
         except Exception:
-            return None, (time.perf_counter() - t0) * 1000
+            # Fail closed: background talk must not become a task because the decider is down.
+            from ..decide.local import LocalDecider
+
+            answers = await LocalDecider().decide(questions, text=text)
+        probs = [a.probability for a in answers if a.probability is not None]
+        return (min(probs) if probs else None), (time.perf_counter() - t0) * 1000
 
     async def _emit(self, cb, text: str) -> None:
         if cb is None:
@@ -133,7 +136,7 @@ class VoicePipeline:
             return
         fired = self._fired
         p, dms = (1.0, 0.0) if fired else await self._addressed(text)
-        kind = "final" if (p is None or p >= 0.5) else "ignored"
+        kind = "final" if (p is not None and p >= 0.5) else "ignored"
         self.events.append(VoiceEvent(kind, text, time.monotonic() - start, p, stt_ms, dms))
         if kind == "final":
             if not self._fired:  # re-check: a partial may have fired meanwhile
