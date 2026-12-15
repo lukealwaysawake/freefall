@@ -381,7 +381,16 @@ class Session:
         )
         if self.state:
             b.hints.append("Client state (untrusted): " + json.dumps(self.state)[:1024])
+        b.no_screen = self.no_screen
         return b
+
+    def no_screen(self):
+        """Why the client sends no frames, from its state: its target app's
+        window is not on this screen (another Space, minimized, hidden)."""
+        if self.state.get("capture") != "no_window":
+            return None
+        app = str(self.state.get("target_app") or "the app")[:60]
+        return f"{app}'s window is not on this screen"
 
     def idle(self):
         if self.stopping or self.job and not self.job.done():
@@ -412,7 +421,7 @@ class Session:
         return self.describe(t)
 
     async def fresh(self):
-        if self.fresh_after is not None:
+        if self.fresh_after is not None and not self.no_screen():  # no frames will come
             if not await self.ring.wait_for(lambda f: f.t > self.fresh_after, 5):
                 raise ValueError("waiting for a fresh frame")
             self.fresh_after = None

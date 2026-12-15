@@ -81,3 +81,19 @@ def test_code_fences_and_flush():
     out = parse_all(text)
     assert [c.verb for c in out] == ["click", "press", "done"]
     assert [c.index for c in out] == [0, 1, 2]
+
+
+def test_event_lines():
+    c = parse_line('event "Dentist" 2026-12-16T15:00 30 "Gangnam clinic"')
+    assert c.verb == "event" and c.args == {"title": "Dentist", "start": "2026-12-16T15:00", "all_day": False,
+                                             "minutes": 30, "location": "Gangnam clinic"}
+    # Defaults, all-day, quotes inside the title, and the canonical line the client re-parses.
+    c = parse_line("event \"Bob's birthday\" 2026-12-20")
+    assert c.args["all_day"] and c.args["minutes"] == 60 and c.raw == "event \"Bob's birthday\" 2026-12-20 60"
+    assert parse_line('- event "치과" 2026-12-16T15:00').args["title"] == "치과"
+    assert parse_line("Event added to the calendar.") is None  # prose
+    for bad in ('event "x" 2026-02-30T10:00', 'event "x" 2026-12-16T25:00', 'event "" 2026-12-16',
+                'event "x" tomorrow', 'event "x" 2026-12-16T10:00 0', 'event "x" 2026-12-16T10:00 30 "a" "b"',
+                'event x 2026-12-16', 'event "unterminated 2026-12-16'):
+        r = parse_line(bad)
+        assert isinstance(r, Rejected), bad

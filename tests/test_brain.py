@@ -202,3 +202,32 @@ def test_done_with_low_step_done_keeps_going_in_live_mode():
     assert len(provider.calls) == 2
     assert "not done yet" in provider.calls[1]["messages"][1].content
     assert result.status == "unverified" and "no turns left" in result.error
+
+
+def test_event_finishes_on_its_acknowledgement_not_the_screenshot():
+    # A calendar event never shows in the screenshot, so a visual done check
+    # would keep the task going; the executor's acknowledgement ends it.
+    decider = FakeDecider({"risk": 0, "step_done": 0.05})
+    brain, provider, _, _ = make('event "Dentist" 2026-12-16T15:00 30\ndone "added"\n', decider=decider)
+    result = asyncio.run(brain.run("add a dentist appointment tomorrow at 3"))
+    assert result.status == "done" and result.turns == 1
+    assert "Now: " in provider.calls[0]["messages"][1].content
+
+
+def test_without_a_screen_only_screenless_commands_run():
+    brain, provider, backend, _ = make(['press return\nevent "Dentist" 2026-12-16T15:00\ndone "added"\n'])
+    brain.ring = FrameRing()  # the client captures nothing
+    brain.no_screen = lambda: "Calendar's window is not on this screen"
+    result = asyncio.run(brain.run("add a dentist appointment"))
+    assert result.status == "done" and provider.calls[0]["images"] == 0
+    assert "No screenshot: Calendar's window is not on this screen" in provider.calls[0]["messages"][1].content
+    assert backend.posted == []  # the key press was refused, not sent
+    assert [t.command for t in result.timings] == ['event "Dentist" 2026-12-16T15:00 60', 'done "added"']
+
+
+def test_without_a_screen_a_reply_is_not_a_finished_task():
+    brain, _, _, _ = make(['say "Bring Calendar onto this screen"\ndone "told the user"\n'])
+    brain.ring = FrameRing()
+    brain.no_screen = lambda: "Calendar's window is not on this screen"
+    result = asyncio.run(brain.run("show next week in Calendar"))
+    assert result.status == "unverified" and "no screen" in result.error

@@ -9,6 +9,8 @@ One command per line; a line is executed as soon as its newline arrives.
     inspect X Y W H     say "short spoken reply"                done "summary"
     task add "..." | task activate ID | task done ID | note "..."
     point "Click the Apply button"   (hand one mouse step to the pointer lane)
+    event "Title" 2026-12-16T15:00 [MINUTES] ["Location"]   (add a calendar
+                        event directly; a date alone is all day; 60 minutes by default)
     press #N | click #N  type #N "text"  focus #N   (act on element N of the
                                                      accessibility table)
 
@@ -22,14 +24,16 @@ not start with a verb are ignored (kept in `LineParser.prose`).
 from __future__ import annotations
 
 import re
+import shlex
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Union
 
 from .act.keys import MODIFIERS, normalize_key, parse_combo
 
 VERBS = {
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
-    "wait", "inspect", "say", "done", "task", "note", "point", "focus",
+    "wait", "inspect", "say", "done", "task", "note", "point", "focus", "event",
 }
 VERB_ALIASES = {
     "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -42,6 +46,12 @@ VERB_ALIASES = {
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
 MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll"} | ELEMENT_VERBS
+# Actions the client does through an API instead of the screen: they change
+# nothing a screenshot shows, so their acknowledgement is the proof they worked.
+SCREENLESS = {"event"}
+EVENT_USAGE = 'event needs "title" YYYY-MM-DDTHH:MM [MINUTES] ["location"]'
+MAX_EVENT_TEXT = 200
+_WHEN = re.compile(r"(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?")
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 STRING_VERBS = {"type", "say", "done", "note", "point"}
 MAX_WAIT_MS = 10_000
@@ -211,6 +221,47 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
     return Command(kind, args, line, index, source=raw if raw != line else None)
 
 
+def _event_line(verb_word: str, rest: str, raw: str, index: int) -> Parsed | None:
+    """`event "Title" 2026-12-16T15:00 [MINUTES] ["Location"]` in local time."""
+
+    def bad(reason: str = EVENT_USAGE) -> Rejected:
+        return Rejected(raw=raw, reason=reason, index=index)
+
+    if not rest[:1] in ("\"", "'"):
+        return None if verb_word[0].isupper() else bad()  # "Event added." is prose
+    try:
+        parts = shlex.split(rest)
+    except ValueError:
+        return bad()
+    if len(parts) < 2:
+        return bad()
+    title, when, extra = parts[0].strip(), parts[1], parts[2:]
+    if not title or len(title) > MAX_EVENT_TEXT or not title.isprintable():
+        return bad(f"event title must be 1-{MAX_EVENT_TEXT} printable characters")
+    m = _WHEN.fullmatch(when)
+    if not m:
+        return bad()
+    y, mo, d, hh, mm = m.groups()
+    all_day = hh is None
+    try:
+        datetime(int(y), int(mo), int(d), int(hh or 0), int(mm or 0))
+    except ValueError:
+        return bad(f"no such date or time: {when}")
+    if not 2000 <= int(y) <= 2100:
+        return bad(f"no such date or time: {when}")
+    minutes = 60
+    if extra and re.fullmatch(r"\d{1,4}", extra[0]):
+        minutes = int(extra.pop(0))
+        if not 1 <= minutes <= 1440:
+            return bad("event length must be 1-1440 minutes")
+    location = extra.pop(0).strip() if extra else ""
+    if extra or len(location) > MAX_EVENT_TEXT or not location.isprintable():
+        return bad()
+    line = f"event {quote(title)} {when} {minutes}" + (f" {quote(location)}" if location else "")
+    args = {"title": title, "start": when, "all_day": all_day, "minutes": minutes, "location": location or None}
+    return Command("event", args, line, index, source=raw if raw != line else None)
+
+
 def parse_line(line: str, *, width: int | None = None, height: int | None = None, index: int = 0,
                elements=None) -> Parsed | None:
     """Parse one line. Returns None for blank lines and prose.
@@ -242,6 +293,9 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         if width is None or height is None:
             return x >= 0 and y >= 0
         return 0 <= x < width and 0 <= y < height
+
+    if verb == "event":
+        return _event_line(m.group(1), rest, raw, index)
 
     if verb == "focus" or (verb in {"press", "click", "type"} and rest.startswith("#")):
         return _element_line(verb, verb_raw, m.group(1), rest, raw, index, elements)

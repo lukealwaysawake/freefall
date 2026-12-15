@@ -10,10 +10,40 @@ import Foundation
 ///     task add "..." | task activate ID | task done ID | note "..."
 ///     press #N | click #N    type #N "text"    focus #N   (element N of the
 ///                                                         ax.elements table)
+///     event "Title" 2026-12-16T15:00 [MINUTES] ["Location"]   (a calendar event,
+///                                                         local time; a date alone is all day)
 ///
 /// Lenient like the Python parser: bullets, numbering, backticks, commas,
 /// `click(10, 20)` and smart quotes are accepted; prose returns nil.
 public enum MouseButton: String, Codable, Sendable { case left, right, middle }
+
+/// A calendar event to add (the `event` line), in local time.
+public struct EventSpec: Equatable, Sendable {
+    public var title: String
+    public var year: Int, month: Int, day: Int
+    public var hour: Int?, minute: Int?  // nil: all day
+    public var minutes: Int
+    public var location: String?
+    public var allDay: Bool { hour == nil }
+
+    public init(title: String, year: Int, month: Int, day: Int, hour: Int? = nil, minute: Int? = nil,
+                minutes: Int = 60, location: String? = nil) {
+        self.title = title
+        (self.year, self.month, self.day, self.hour, self.minute) = (year, month, day, hour, minute)
+        self.minutes = minutes
+        self.location = location
+    }
+
+    /// The start in `calendar`'s time zone, or nil for a date that does not exist.
+    public func start(in calendar: Calendar = .current) -> Date? {
+        let c = DateComponents(year: year, month: month, day: day, hour: hour ?? 0, minute: minute ?? 0)
+        guard let d = calendar.date(from: c) else { return nil }
+        let back = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: d)
+        guard back.year == year, back.month == month, back.day == day,
+              back.hour == (hour ?? 0), back.minute == (minute ?? 0) else { return nil }
+        return d
+    }
+}
 
 public enum Command: Equatable, Sendable {
     case move(x: Int, y: Int)
@@ -39,6 +69,8 @@ public enum Command: Equatable, Sendable {
     case pressElement(n: Int)
     case typeElement(n: Int, text: String)
     case focusElement(n: Int)
+    /// Add a calendar event through EventKit: no app, no screen.
+    case event(EventSpec)
 
     /// The element id for element commands.
     public var element: Int? {
@@ -68,6 +100,7 @@ public enum Command: Equatable, Sendable {
         case .pressElement: return "press"
         case .typeElement: return "type"
         case .focusElement: return "focus"
+        case .event: return "event"
         }
     }
 
@@ -102,7 +135,7 @@ public enum CommandParser {
     public static let maxTypeChars = 2_000
     static let verbs: Set<String> = [
         "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
-        "wait", "inspect", "say", "done", "task", "note", "focus",
+        "wait", "inspect", "say", "done", "task", "note", "focus", "event",
     ]
     public static let maxElementID = 100_000
     static let verbAliases: [String: String] = [
@@ -192,6 +225,10 @@ public enum CommandParser {
         func inBounds(_ x: Int, _ y: Int) -> Bool {
             guard let w = width, let h = height else { return x >= 0 && y >= 0 }
             return x >= 0 && x < w && y >= 0 && y < h
+        }
+
+        if verb == "event" {
+            return event(verbWord: verbWord, rest: rest, ok: ok, bad: bad)
         }
 
         if verb == "focus" || (["press", "click", "type"].contains(verb) && rest.hasPrefix("#")) {
@@ -295,6 +332,68 @@ public enum CommandParser {
 }
 
 extension CommandParser {
+    static let eventUsage = #"event needs "title" YYYY-MM-DDTHH:MM [MINUTES] ["location"]"#
+    public static let maxEventText = 200
+
+    /// Shell-like words: double or single quotes group (backslash escapes in
+    /// double quotes, like Python's shlex). nil for an unterminated quote.
+    static func words(_ s: String) -> [String]? {
+        var out: [String] = [], cur = "", inWord = false
+        var quote: Character? = nil
+        var it = Array(s)[...]
+        while let ch = it.popFirst() {
+            if let q = quote {
+                if ch == q { quote = nil; continue }
+                if q == "\"", ch == "\\", let n = it.first, n == "\"" || n == "\\" { cur.append(n); it.removeFirst(); continue }
+                cur.append(ch)
+            } else if ch == "\"" || ch == "'" {
+                quote = ch; inWord = true
+            } else if ch == " " || ch == "\t" {
+                if inWord { out.append(cur); cur = ""; inWord = false }
+            } else {
+                cur.append(ch); inWord = true
+            }
+        }
+        if quote != nil { return nil }
+        if inWord { out.append(cur) }
+        return out
+    }
+
+    static func printable(_ s: String) -> Bool {
+        !s.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) || $0.properties.generalCategory == .format }
+    }
+
+    /// `event "Title" 2026-12-16T15:00 [MINUTES] ["Location"]` (mirror of `_event_line`).
+    static func event(verbWord: String, rest: String, ok: (Command) -> ParsedLine, bad: (String) -> ParsedLine) -> ParsedLine? {
+        guard rest.first == "\"" || rest.first == "'" else {
+            return verbWord.first?.isUppercase == true ? nil : bad(eventUsage)  // "Event added." is prose
+        }
+        guard var parts = words(rest), parts.count >= 2 else { return bad(eventUsage) }
+        let title = parts.removeFirst().trimmingCharacters(in: .whitespaces)
+        let when = parts.removeFirst()
+        guard !title.isEmpty, title.count <= maxEventText, printable(title) else {
+            return bad("event title must be 1-\(maxEventText) printable characters")
+        }
+        guard when.range(of: #"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$"#, options: .regularExpression) != nil else { return bad(eventUsage) }
+        let n = Array(when)
+        func int(_ a: Int, _ b: Int) -> Int { Int(String(n[a..<b]))! }
+        let timed = n.count == 16
+        var spec = EventSpec(title: title, year: int(0, 4), month: int(5, 7), day: int(8, 10),
+                             hour: timed ? int(11, 13) : nil, minute: timed ? int(14, 16) : nil, minutes: 60, location: nil)
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        guard (2000...2100).contains(spec.year), spec.start(in: utc) != nil else { return bad("no such date or time: \(when)") }
+        if let first = parts.first, first.range(of: #"^\d{1,4}$"#, options: .regularExpression) != nil {
+            parts.removeFirst()
+            spec.minutes = Int(first)!
+            guard (1...1440).contains(spec.minutes) else { return bad("event length must be 1-1440 minutes") }
+        }
+        let location = parts.isEmpty ? "" : parts.removeFirst().trimmingCharacters(in: .whitespaces)
+        guard parts.isEmpty, location.count <= maxEventText, printable(location) else { return bad(eventUsage) }
+        spec.location = location.isEmpty ? nil : location
+        return ok(.event(spec))
+    }
+
     /// `press #N`, `click #N`, `type #N "text"`, `focus #N` (mirror of `_element_line`).
     static func element(verb: String, verbRaw: String, verbWord: String, rest: String,
                         ok: (Command) -> ParsedLine, bad: (String) -> ParsedLine) -> ParsedLine? {

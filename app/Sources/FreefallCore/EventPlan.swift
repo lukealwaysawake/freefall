@@ -177,7 +177,7 @@ public enum EventPlanner {
             return [OSEvent(.keyUp, key: k, flags: held.flags)]
         case .wait(let ms):
             return [OSEvent(.sleep, ms: ms)]
-        case .inspect, .say, .done, .note, .taskAdd, .taskActivate, .taskDone:
+        case .inspect, .say, .done, .note, .taskAdd, .taskActivate, .taskDone, .event:
             return []
         case .pressElement, .typeElement, .focusElement:
             return []  // acted on through accessibility, not planned as OS events

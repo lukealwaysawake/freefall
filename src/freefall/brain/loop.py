@@ -13,13 +13,14 @@ import re
 import sys
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Callable, TextIO, Protocol
 
 from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
-from ..commands import MUTATING, NORM1000, Command, LineParser, Rejected, coordinate_space, parse_line
+from ..commands import MUTATING, NORM1000, SCREENLESS, Command, LineParser, Rejected, coordinate_space, parse_line
 from ..decide import base as dq
 from ..decide.base import Decider
 from ..providers.base import Message, Provider
@@ -31,6 +32,16 @@ from ..types import Frame
 from .prompt import build_context, system_prompt
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
+# What a turn without a screenshot may do (see Brain.no_screen).
+BLIND_VERBS = SCREENLESS | {"say", "note", "done", "task", "wait"}
+BLIND_TURNS = 2
+
+
+def now_text() -> str:
+    """Local date and time for the planner: "2026-12-15 (Tue) 22:50, UTC+09:00"."""
+    t = datetime.now().astimezone()
+    z = t.strftime("%z")
+    return t.strftime("%Y-%m-%d (%a) %H:%M") + f", UTC{z[:3]}:{z[3:]}"
 
 
 @dataclass
@@ -118,8 +129,14 @@ class Brain:
         user_idle: Callable[[], float] | None = None,
         pointer=None,
         elements=None,
+        no_screen: Callable[[], str | None] | None = None,
     ):
         self.provider = provider
+        # Why the client cannot send frames (its target app's window is not on
+        # this screen), or None. Then the task gets turns without a screenshot,
+        # where only screenless commands (event) and replies work.
+        self.no_screen = no_screen
+        self.blind: str | None = None
         # Pointer lane for `point "..."` lines; None = not available here.
         self.pointer = pointer
         # Accessibility element tables from the client (elements.ElementStore);
@@ -153,6 +170,7 @@ class Brain:
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
+        self._screenless_ok = False  # a screenless command (event) was acknowledged this turn
         self.last_point = None  # PointResult of the last `point` line
 
     # ------------------------------------------------------------------ utils
@@ -284,6 +302,8 @@ class Brain:
         if verdict.action == "confirm":
             status += ", would ask user" if self.cfg.dry_run else ""
         self.confirmed.append(f"{cmd.as_written} ({status})")
+        if cmd.verb in SCREENLESS and res.error is None:
+            self._screenless_ok = True
         self._report(cmd, res.events, verdict, timing)
         if res.error:
             timing.extra["error"] = res.error
@@ -413,11 +433,15 @@ class Brain:
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
-        frame = frames[-1]
+        if frames:
+            self.blind = None  # the app came onto the screen
+        blind = self.blind
+        frame = frames[-1] if frames else Frame(b"", 1, 1, self.clock.now())
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest
         # one is for another frame size.
-        self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
+        self.table = (await self.elements.wait_for(frame.seq, frame.width, frame.height)
+                      if self.elements and not blind else None)
         table = self.table
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
@@ -444,6 +468,8 @@ class Brain:
             space=self.space,
             elements=table.lines(self.space) if table else None,
             elements_truncated=bool(table and table.truncated),
+            now=now_text(),
+            blind=blind,
         )
         self.feedback = []
         images = list(frames) + self.extra_images
@@ -451,11 +477,12 @@ class Brain:
         prompt = system_prompt(self.space, pointer=self.pointer is not None, elements=bool(table))
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
+            f"turn {turn}: no screenshot ({blind}) -> {self.provider.name}" if blind else
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
             f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB -> {self.provider.name}"
         )
         self._log("turn", turn=turn, frame_seq=frame.seq, frame_t=frame.t, request_t=request_t, context=context,
-                  elements=len(table) if table else 0)
+                  elements=len(table) if table else 0, blind=bool(blind))
 
         parser = LineParser(width=frame.width, height=frame.height, space=self.space, elements=table if table else None)
         queue: asyncio.Queue = asyncio.Queue()
@@ -494,6 +521,8 @@ class Brain:
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             for p in parsed:
+                if not isinstance(p, Rejected) and blind and p.verb not in BLIND_VERBS:
+                    p = Rejected(p.raw, "no screen this turn: only event, say, note and done work", p.index)
                 if isinstance(p, Rejected):
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
@@ -665,19 +694,36 @@ class Brain:
         self.print(f"step_done p={p:.2f} ({answers[0].backend}, {answers[0].latency_ms:.0f} ms)")
         return p
 
+    async def _first_frame(self, timeout: float) -> Frame | None:
+        """The first frame, or None. Stops waiting early (and sets `blind`)
+        when the client says it cannot capture its target app."""
+        if self.no_screen is None:
+            return await self.ring.wait_first(timeout=timeout)
+        end = time.monotonic() + timeout
+        while True:
+            if (f := self.ring.newest()) is not None:
+                return f
+            if why := self.no_screen():
+                self.blind = why
+                return None
+            left = end - time.monotonic()
+            if left <= 0:
+                return None
+            if (f := await self.ring.wait_first(timeout=min(0.1, left))) is not None:
+                return f
+
     # -------------------------------------------------------------------- run
     async def run(self, task: str) -> RunResult:
         self.task = task
         start = self.clock.now()
         if self.tasks.active() is None:
             self.tasks.add(task, activate=True)
-        first = await self.ring.wait_first(timeout=5.0)
-        if first is None:
+        # A little longer than the app's own 5 s wait for a launching target app.
+        first = await self._first_frame(6.0)
+        if first is None and not self.blind:
             return RunResult("error", error="no frames captured (Screen Recording permission?)")
-        if self.transcript:
-            await self.ground_target(self.transcript[-1], first)
-        else:
-            await self.ground_target(task, first)
+        if first is not None:
+            await self.ground_target(self.transcript[-1] if self.transcript else task, first)
         result = RunResult("max_turns")
         turn = 0
         while turn < self.cfg.max_turns:
@@ -687,6 +733,9 @@ class Brain:
                 break
             if self.clock.now() - start > self.cfg.max_seconds:
                 result.status = "timeout"
+                break
+            if self.blind and turn >= BLIND_TURNS:
+                result.status, result.error = "unverified", f"no screen: {self.blind}"
                 break
             if self.interrupted.is_set():
                 released = self.executor.release_all()
@@ -710,6 +759,7 @@ class Brain:
                 self._hold = asyncio.Event()
                 early = asyncio.create_task(self._early_done())
             self._turn_mutated = False
+            self._screenless_ok = False
             turn_task = asyncio.create_task(self._turn(turn))
             if early is not None:
                 try:
@@ -740,6 +790,15 @@ class Brain:
                 break
             if self._done_summary is not None:
                 summary = self._done_summary
+                if self._screenless_ok and not self._turn_mutated:
+                    # The client's acknowledgement is the proof: a calendar
+                    # event never shows up in the screenshot.
+                    result.status, result.summary = "done", summary
+                    break
+                if self.blind:
+                    result.status, result.summary = "unverified", summary
+                    result.error = f"no screen: {self.blind}"
+                    break
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
                 result.verified_p = p
                 if p is not None and p < self.cfg.done_threshold:

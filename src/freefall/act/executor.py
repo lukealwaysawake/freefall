@@ -6,7 +6,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 from ..clock import SessionClock
-from ..commands import ELEMENT_VERBS, Command
+from ..commands import ELEMENT_VERBS, SCREENLESS, Command
 from ..safety.killswitch import KillSwitch
 from ..types import Frame
 from .events import HeldState, OSEvent, plan_events, release_all
@@ -37,6 +37,10 @@ class Executor:
         if cmd.verb in ELEMENT_VERBS:
             # Only a client that sent the element table can act on its ids.
             res.error = "element commands need a client with an element table"
+            return res
+        if cmd.verb in SCREENLESS and self.live:
+            # Only Freefall.app can add calendar events (EventKit, its permission).
+            res.error = f"{cmd.verb} needs Freefall.app"
             return res
         if cmd.verb not in INPUT_VERBS:
             res.posted_t = self.clock.now()

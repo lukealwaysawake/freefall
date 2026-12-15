@@ -8,6 +8,25 @@ import Testing
         return nil
     }
 
+    @Test func eventLines() {
+        // Mirrors tests/test_commands.py::test_event_lines.
+        #expect(cmd(#"event "Dentist" 2026-12-16T15:00 30 "Gangnam clinic""#) == .event(EventSpec(
+            title: "Dentist", year: 2026, month: 12, day: 16, hour: 15, minute: 0, minutes: 30, location: "Gangnam clinic")))
+        let allDay = cmd(#"event "Bob's birthday" 2026-12-20"#)
+        #expect(allDay == .event(EventSpec(title: "Bob's birthday", year: 2026, month: 12, day: 20, hour: nil, minute: nil,
+                                           minutes: 60, location: nil)))
+        // The canonical line the brain sends back, with escapes, and Korean.
+        if case .event(let e)? = cmd(#"event "say \"hi\"" 2026-12-20 60"#) { #expect(e.title == #"say "hi""#) } else { Issue.record("no event") }
+        if case .event(let e)? = cmd(#"- event "치과" 2026-12-16T15:00"#) { #expect(e.title == "치과" && !e.allDay) } else { Issue.record("no event") }
+        #expect(CommandParser.parse("Event added to the calendar.") == nil)
+        for bad in [#"event "x" 2026-02-30T10:00"#, #"event "x" 2026-12-16T25:00"#, #"event "" 2026-12-16"#,
+                    #"event "x" tomorrow"#, #"event "x" 2026-12-16T10:00 0"#, #"event "x" 2026-12-16T10:00 30 "a" "b""#,
+                    "event x 2026-12-16", #"event "unterminated 2026-12-16"#] {
+            #expect(rejected(bad) != nil, "\(bad)")
+        }
+        #expect(Command.event(EventSpec(title: "t", year: 2026, month: 1, day: 1, minutes: 60)).isMutating == false)
+    }
+
     @Test func numericBounds() {
         #expect(rejected("wait " + String(repeating: "9", count: 500)) != nil)
         #expect(rejected("scroll 0 0 0 2147483648") != nil)

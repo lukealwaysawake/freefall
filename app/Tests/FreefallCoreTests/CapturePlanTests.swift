@@ -2,6 +2,13 @@ import Testing
 @testable import FreefallCore
 
 @Suite struct CapturePlanTests {
+    @Test func onlyALaunchingAppIsWaitedFor() {
+        #expect(CaptureSource.keepWaiting(running: false, finishedLaunching: false, launchedAgo: nil))
+        #expect(CaptureSource.keepWaiting(running: true, finishedLaunching: false, launchedAgo: 30))
+        #expect(CaptureSource.keepWaiting(running: true, finishedLaunching: true, launchedAgo: 0.5))
+        #expect(!CaptureSource.keepWaiting(running: true, finishedLaunching: true, launchedAgo: 600))
+    }
+
     @Test func withoutTargetAppTheDisplayIsCaptured() {
         #expect(CaptureSource.choose(targetApp: nil, appCapturable: false) == .display)
     }

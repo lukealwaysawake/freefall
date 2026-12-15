@@ -80,6 +80,8 @@ public final class ClientSession {
 
     var queue: [WireCommand] = []
     var inFlight: WireCommand?
+    /// Where `event` lines go (a fake in tests).
+    public var calendar: CalendarAdding = CalendarWriter.shared
     let work = DispatchQueue(label: "freefall.exec")
     let axWork = DispatchQueue(label: "freefall.ax")
     public private(set) var live: LiveState?
@@ -219,8 +221,10 @@ public final class ClientSession {
                     self.capturing = false
                     self.events.log("capture failed: \(error.localizedDescription)")
                     if self.config.targetApp != nil, (error as NSError).code == 2 {  // the app has no window on screen
-                        self.overlay?.model.say(String(localized: "Can't see that app's window. Bring it onto this screen and ask again."))
-                        self.overlay?.model.endRequest(.failed)
+                        // The brain still gets the request, without frames:
+                        // it can add calendar events, or tell the user to
+                        // bring the window here.
+                        self.setNoWindow(true)
                     }
                 }
             }
@@ -231,6 +235,17 @@ public final class ClientSession {
     /// False when target-app capture refused (app not on screen yet) or the
     /// bound process exited.
     var capturing = false
+    /// The target app has no window on this screen (another Space,
+    /// minimized): the brain plans without screenshots.
+    var noWindow = false
+
+    func setNoWindow(_ on: Bool) {
+        guard noWindow != on else { return }
+        noWindow = on
+        events.log(on ? "capture: no target window on this screen" : "capture: target window is back")
+        lastState = nil
+        publishState()
+    }
     var appObservers: [NSObjectProtocol] = []
 
     /// With a target app: when it launches (or relaunches) after the session
@@ -332,6 +347,7 @@ public final class ClientSession {
         send(EventType.mediaFrameMeta, f.meta)
         history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
         frames[f.seq] = f.mapping
+        if noWindow { setNoWindow(false) }
         if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
         latest = f.mapping
         events.frame(f)
@@ -416,6 +432,10 @@ public final class ClientSession {
         var data = (try? JSONValue.from(s)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
+            if let t = config.targetApp {
+                o["capture"] = .string(noWindow ? "no_window" : "window")
+                o["target_app"] = .string(ScreenCapturer.targetProcess(t)?.localizedName ?? t)
+            }
             data = .object(o)
         }
         connection.send(Envelope(type: EventType.clientState, session: sessionID, ts: clock.now(), data: data))
@@ -560,6 +580,10 @@ public final class ClientSession {
             finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
             return
         }
+        if case .event(let spec) = command {
+            addEvent(spec, cmd, dryRun: backend.mode == .dryRun, ticket: ticket)
+            return
+        }
         // Never block the serial input queue (and therefore Stop) on a wait.
         if case .wait(let ms) = command {
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
@@ -587,6 +611,42 @@ public final class ClientSession {
         }
         if let o = overlay, let t = target, config.flyBeforeActing { o.model.fly(to: t, quick: true) }
         run()
+    }
+
+    /// `event`: through EventKit, off the input queue (the first one waits on
+    /// the permission prompt). Nothing is saved once the command was stopped
+    /// or dropped while the prompt was up.
+    func addEvent(_ spec: EventSpec, _ cmd: WireCommand, dryRun: Bool, ticket: UUID) {
+        if dryRun {
+            finish(cmd, ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now()))
+            return
+        }
+        let live = { [weak self] in self.map { $0.generation == ticket && $0.inFlight?.cmd_id == cmd.cmd_id } ?? false }
+        let end = { [weak self] (r: Result<CalendarSaved, CalendarFailure>) in
+            guard let self, live() else { return }
+            self.finish(cmd, self.eventOutcome(r))
+        }
+        calendar.requestAccess { [weak self] granted in
+            DispatchQueue.main.async {
+                guard let self, live() else { return }
+                guard granted else { return end(.failure(.denied)) }
+                self.calendar.save(spec) { r in DispatchQueue.main.async { end(r) } }
+            }
+        }
+    }
+
+    func eventOutcome(_ r: Result<CalendarSaved, CalendarFailure>) -> ExecOutcome {
+        switch r {
+        case .success(let saved):
+            events.log("calendar: added event \(saved.eventID ?? "?")")
+            return ExecOutcome(ok: true, via: "eventkit", postedAt: clock.now())
+        case .failure(let f):
+            var out = ExecOutcome(ok: false, error: f.code, via: "eventkit")
+            if f == .denied {
+                out.localNote = String(localized: "Allow Freefall in System Settings > Privacy & Security > Calendars.")
+            }
+            return out
+        }
     }
 
     /// What the brain gets for one command: `error` and `observed` only,

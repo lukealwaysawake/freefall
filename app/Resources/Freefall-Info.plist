@@ -41,6 +41,8 @@
 	<string>Freefall listens while you hold the talk key so you can ask for things with your voice.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Freefall turns what you say while holding the talk key into text on this Mac, so your voice never leaves it.</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>Freefall adds the events you ask for straight to your calendar. It can add events but never read the ones already there.</string>
 	<key>NSAccessibilityUsageDescription</key>
 	<string>Freefall uses Accessibility to press buttons and type in apps for you, and to stop the moment you touch the mouse or keyboard.</string>
 	<key>NSHumanReadableCopyright</key>

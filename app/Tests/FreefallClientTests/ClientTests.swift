@@ -287,6 +287,64 @@ import Testing
         #expect(!s.busy && s.queue.isEmpty && s.inFlight == nil)
     }
 
+    final class FakeCalendar: CalendarAdding {
+        var ask: ((Bool) -> Void)?
+        var saved: [EventSpec] = []
+        func requestAccess(_ done: @escaping (Bool) -> Void) { ask = done }
+        func save(_ spec: EventSpec, _ done: @escaping (Result<CalendarSaved, CalendarFailure>) -> Void) {
+            saved.append(spec)
+            done(.success(CalendarSaved(eventID: "E1")))
+        }
+    }
+
+    @MainActor func eventSession() -> (ClientSession, FakeCalendar, () -> [String: ExecOutcome]) {
+        var config = SessionConfig()
+        config.mode = .background
+        let s = ClientSession(config: config)
+        let cal = FakeCalendar()
+        s.calendar = cal
+        var results = [String: ExecOutcome]()
+        s.events.commandDone = { cmd, out in results[cmd.cmd_id] = out }
+        s.events.log = { _ in }
+        s.queue = [WireCommand(cmdID: "e1", line: #"event "Dentist" 2026-12-16T15:00 30"#, frameSeq: nil, mode: "background")]
+        s.pump()
+        return (s, cal, { results })
+    }
+
+    @MainActor @Test func eventWaitsForCalendarAccessThenSaves() async throws {
+        let (s, cal, results) = eventSession()
+        #expect(s.busy && results().isEmpty)  // the permission prompt is up
+        cal.ask?(true)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        #expect(cal.saved.map(\.title) == ["Dentist"] && cal.saved.first?.minutes == 30)
+        #expect(results()["e1"]?.ok == true && results()["e1"]?.via == "eventkit")
+        #expect(!s.busy)
+    }
+
+    @MainActor @Test func deniedCalendarTellsTheUserAndSavesNothing() async throws {
+        let (s, cal, results) = eventSession()
+        cal.ask?(false)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        withExtendedLifetime(s) {}
+        #expect(cal.saved.isEmpty)
+        #expect(results()["e1"]?.error?.hasPrefix("calendar_denied") == true)
+        #expect(results()["e1"]?.localNote != nil)
+    }
+
+    @MainActor @Test func stopWhileAskingForCalendarSavesNothing() async throws {
+        let (s, cal, results) = eventSession()
+        s.userStop()
+        cal.ask?(true)
+        try await Task.sleep(nanoseconds: 30_000_000)
+        #expect(cal.saved.isEmpty && results().isEmpty)
+    }
+
+    @Test func executorLeavesEventsToTheSession() {
+        let e = Command.event(EventSpec(title: "t", year: 2026, month: 1, day: 1, minutes: 60))
+        #expect(Executor(mode: .dryRun, poster: RecordingPoster()).execute(e, mapping: nil).ok)
+        #expect(Executor(mode: .background).execute(e, mapping: nil).error?.contains("Freefall.app") == true)
+    }
+
     @Test func dryRunPlansButPostsNothing() {
         let rec = RecordingPoster()
         let ex = Executor(mode: .dryRun, poster: rec)

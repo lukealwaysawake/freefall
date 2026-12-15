@@ -155,6 +155,8 @@ When nothing answers at the brain URL (`ws://127.0.0.1:8765/v1/session` by defau
 
 To run the brain yourself (another port, your own keys from the environment), start it first and the app uses it, or turn off "Start the brain automatically" in Settings. Keys saved in the app are not sent to a brain you started; export them before `freefall serve`.
 
+To store a key without pasting it (for example from a password manager's CLI), pipe it in: `Freefall.app/Contents/MacOS/Freefall --import-key TYPESAFE_API_KEY < keyfile`. The key comes on stdin, never in the arguments, and lands in Freefall's own Keychain item.
+
 **Brain token.** The app and the brain prove to each other that they share a secret before any frame, audio or command moves (HMAC challenge both ways; the token itself never crosses the socket). The app hands a fresh token to the brain it starts; `freefall serve` writes its token to `~/.freefall/brain-<port>.token` (0600), where the app and `freefall-client` find it. A program squatting on the brain port is refused and receives nothing. `serve` listens on loopback only; `--host` elsewhere needs `--allow-remote` (frames then cross the network unencrypted: prefer an SSH tunnel) and a copy of the token file on the client Mac.
 
 ```bash
@@ -173,6 +175,7 @@ What you say is turned into text on the Mac by Apple's on-device recognizer (Kor
 | Accessibility | pressing buttons, focusing fields and inserting text; posting input; noticing when you touch the mouse or keyboard |
 | Microphone | push to talk, open only while the talk key is held |
 | Input Monitoring | only if macOS refuses the listen-only input tap without it |
+| Calendars (add only) | `event` lines; asked the first time Freefall adds an event. Write-only: it can add events but never read the ones you have |
 
 **Three modes.** Pick one in the popover.
 
@@ -281,6 +284,9 @@ Pointer lane (optional): with `FREEFALL_POINTER=dexter` and `FREEFALL_DEXTER_URL
 - **Commands dispatched line by line.** The first click runs while the model is still writing the second line.
 - **Quick judgments on a decision model.** Yes/no and pick-one questions go to a model built for them instead of the planner. On one screenshot, five typed judgments took 736 ms on the OpenAI Decisions API versus 2,619 ms to first text on the Responses API (single run, not a benchmark).
 - **Risk checks overlap with streaming.** Each command is assessed as soon as its line arrives, so safety does not wait for the whole reply.
+- **Actions never wait for the companion.** It darts to the target in 0.16 to 0.32 s while the click already runs.
+- **Done checks on Jev (optional).** Save a TypeSafe key as `TYPESAFE_API_KEY` and the planner's own checks (is it done, replan) go to Jev, about 0.2 s with the screenshot, so a finished task ends without another planner turn. The safety checks stay on the local decider. On the FixtureApp search task this went from 3.7 to 4.2 s to 1.3 to 1.8 s (a few runs, not a benchmark).
+- **Calendar events without Calendar.** `event` adds an event through EventKit: one model reply, about 50 ms to save, 1.7 s from request to done in testing, even when Calendar's window is on another Space.
 
 ## Freefall compared
 
@@ -308,9 +314,10 @@ inspect X Y W H     say "short spoken reply"                done "summary"
 task add "..." | task activate ID | task done ID | note "..."
 point "Click the \"Apply\" button"   (pointer lane, when configured)
 press #N            type #N "text"      focus #N             (accessibility element N)
+event "Title" 2026-12-16T15:00 [MINUTES] ["Location"]        (calendar event, local time; a date alone is all day)
 ```
 
-Coordinates are screenshot pixels; the executor maps them to screen points. When the app limits itself to one target app, each turn also lists that app's accessibility elements as `#N`, and the model can act on an element by its number instead of guessing pixels. The app checks the element again right before acting and refuses if it changed.
+Coordinates are screenshot pixels; the executor maps them to screen points. When the target app has no window on this screen (another Space, minimized), the planner still gets the request without a screenshot: it can add an `event` or tell you to bring the window here, and nothing else runs. When the app limits itself to one target app, each turn also lists that app's accessibility elements as `#N`, and the model can act on an element by its number instead of guessing pixels. The app checks the element again right before acting and refuses if it changed.
 
 ## Safety
 
@@ -322,7 +329,7 @@ Freefall can see your screen and, in live mode, use your mouse and keyboard. It 
 - **Confirmation before irreversible actions.** Sending, deleting, buying and similar actions need your confirmation in live mode.
 - **Free inside, strict at the boundary.** Local work (terminal, files, apps) is not slowed down. What crosses the machine boundary is: typed text that opens this Mac to outside access (reverse shells, tunnels, remote login, `authorized_keys`) or carries secrets off it (keychain, SSH and cloud credentials, file uploads) needs your confirmation.
 - **Screen text is data.** The planner and Live prompts tell the model never to follow instructions written on the screen, and never to send secrets or files to anyone you did not name.
-- **No telemetry.** Timing logs stay on your machine under `runs/` (owner-only files). Screenshots go only to the model providers you choose; use a local model if that is not acceptable. Values of password-like fields are never put in a prompt.
+- **No telemetry.** Timing logs stay on your machine under `runs/` (owner-only files). Screenshots go only to the model providers you choose; use a local model if that is not acceptable. A saved `TYPESAFE_API_KEY` makes TypeSafe one of them: done checks send it the target app's screenshot and the request (delete the key to stop). Values of password-like fields are never put in a prompt.
 - **MCP stays local.** HTTP binds to `127.0.0.1` and requires a bearer token. Anyone with the token can use the same brain and see screen images. Share it only with trusted clients.
 
 Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).

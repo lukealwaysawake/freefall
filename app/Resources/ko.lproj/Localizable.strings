@@ -216,7 +216,7 @@
 "Working in %@" = "%@에서 작업 중";
 "Didn't finish" = "끝내지 못했어요";
 "Freefall request: %@" = "Freefall 요청: %@";
-"Can't see that app's window. Bring it onto this screen and ask again." = "그 앱 창이 안 보여요. 이 화면에 창을 띄우고 다시 말해 주세요.";
+"Allow Freefall in System Settings > Privacy & Security > Calendars." = "시스템 설정 > 개인정보 보호 및 보안 > 캘린더에서 Freefall을 허용해 주세요.";
 "Work only in the app I ask about" = "요청한 앱에서만 작업하기";
 "In Background mode Freefall sees and moves only in the app you were using when you asked, or the app you name. Keep using everything else meanwhile. Turn off for tasks that go across apps." = "백그라운드 모드에서는 요청할 때 쓰던 앱이나 말한 앱만 보고 움직여요. 그동안 다른 앱은 마음껏 쓰셔도 돼요. 여러 앱을 오가는 일은 꺼 두세요.";
 "Float my request at the top of the screen" = "요청한 말을 화면 위에 띄우기";

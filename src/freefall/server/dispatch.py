@@ -8,7 +8,7 @@ from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import Brain
 from ..clock import ActionTiming
-from ..commands import ELEMENT_VERBS, MUTATING, POINTER, Command, describe_command, parse_line
+from ..commands import ELEMENT_VERBS, MUTATING, POINTER, SCREENLESS, Command, describe_command, parse_line
 from ..safety.gate import SafetyGate
 
 
@@ -151,7 +151,9 @@ class WireSink(Executor):
             # The client resolves #N in this table and re-reads the element.
             item["element"] = dict(table=cmd.args["table"], n=cmd.args["el"])
         await s.label("Working")
-        reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
+        # The first calendar event waits on the macOS permission prompt.
+        wait_s = 90 if cmd.verb in SCREENLESS else 30
+        reply = await s.request(s.cmd_id, "computer.commands", wait_s, cmds=[item])
         if not reply or reply.get("ok") is not True:
             return ExecResult(
                 cmd, error=(reply or {}).get("error") or "no acknowledgement"

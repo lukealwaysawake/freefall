@@ -9,5 +9,8 @@
 	<!-- Hardened runtime exceptions -->
 	<key>com.apple.security.device.audio-input</key>
 	<true/>
+	<!-- `event` lines add calendar events through EventKit (write-only). -->
+	<key>com.apple.security.personal-information.calendars</key>
+	<true/>
 </dict>
 </plist>

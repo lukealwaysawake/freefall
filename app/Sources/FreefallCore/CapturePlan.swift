@@ -10,6 +10,15 @@ public enum CaptureSource: String, Equatable, Sendable {
     /// Capture nothing.
     case refuse
 
+    /// Whether to keep waiting for a target app to get a capturable window.
+    /// Only a launching app gets one by waiting: one that has run for a while
+    /// without a window here (another Space, minimized) is reported at once,
+    /// so the brain can plan without frames instead of timing out.
+    public static func keepWaiting(running: Bool, finishedLaunching: Bool, launchedAgo: Double?) -> Bool {
+        guard running, finishedLaunching, let ago = launchedAgo else { return true }
+        return ago < 2
+    }
+
     public static func choose(targetApp: String?, appCapturable: Bool) -> CaptureSource {
         guard targetApp != nil else { return .display }
         return appCapturable ? .targetApp : .refuse

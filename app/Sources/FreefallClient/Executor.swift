@@ -160,6 +160,10 @@ public final class Executor {
         if cmd.element != nil {  // only executeElement acts on table ids
             return ExecOutcome(ok: false, error: "bad_command: element commands need an element table", via: "none")
         }
+        if case .event = cmd {  // ClientSession adds events through its CalendarAdding
+            return mode == .dryRun ? ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now())
+                : ExecOutcome(ok: false, error: "bad_command: event needs Freefall.app", via: "none")
+        }
         var planHeld = held
         let planned: [OSEvent]
         do {

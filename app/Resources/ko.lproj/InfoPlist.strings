@@ -2,3 +2,4 @@
 "NSMicrophoneUsageDescription" = "단축키를 누르고 있는 동안에만 들어서 말로 부탁할 수 있어요.";
 "NSSpeechRecognitionUsageDescription" = "단축키를 누르고 말한 내용을 이 Mac에서 글자로 바꿔요. 목소리는 Mac 밖으로 나가지 않아요.";
 "NSAccessibilityUsageDescription" = "앱에서 버튼을 누르고 입력해 주며, 마우스나 키보드를 건드리는 순간 멈추기 위해 손쉬운 사용을 써요.";
+"NSCalendarsWriteOnlyAccessUsageDescription" = "부탁한 일정을 캘린더에 바로 추가해요. 일정을 추가만 할 수 있고 이미 있는 일정은 읽지 않아요.";
