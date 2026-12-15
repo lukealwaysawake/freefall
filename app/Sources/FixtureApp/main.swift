@@ -103,6 +103,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // FIXTURE_ACCESSORY=1: run without a Dock icon. macOS only lets an
+        // accessory app's window join another app's full-screen Space, so this
+        // keeps the window capturable while the user works in full screen.
+        if ProcessInfo.processInfo.environment["FIXTURE_ACCESSORY"] == "1" {
+            NSApp.setActivationPolicy(.accessory)
+        }
         installMenu()
         startEventLog()
         let w = NSWindow(
