@@ -34,7 +34,7 @@
 | 15 | Low | 쓰지 않는 Apple Events entitlement와 사용 문구가 있었습니다. | 최소 권한 원칙에 따라 제거했습니다. | `plutil -lint` |
 | 16 | Build | Xcode와 Command Line Tools가 함께 있는 Mac에서 CLT의 구버전 Testing.framework가 섞여 Swift 테스트 빌드가 깨졌습니다. | 활성 개발자 디렉터리가 CLT일 때만 그 경로를 씁니다. | `app/scripts/test.sh` 통과 |
 
-**테스트**: Python 0개, Swift 67 + 52개가 모두 통과합니다. 새 보안 테스트는 각 보호 코드를 일부러 끈 뮤테이션 상태에서 실패하는 것까지 확인했습니다.
+**테스트**: Python 251개, Swift 67 + 52개가 모두 통과합니다. 새 보안 테스트는 각 보호 코드를 일부러 끈 뮤테이션 상태에서 실패하는 것까지 확인했습니다.
 
 ---
 
