@@ -440,7 +440,7 @@ public final class ClientSession {
         case EventType.safetyStarted, EventType.safetyFinished:
             if let s = try? env.payload(SafetyEvent.self) {
                 events.safety(s, env.type == EventType.safetyFinished)
-                if s.outcome == "block" { overlay?.model.showError(s.reason.map { String($0.prefix(40)) } ?? "Blocked for safety") }
+                if s.outcome == "block" { overlay?.model.showError(s.reason.map { String($0.prefix(40)) } ?? String(localized: "Blocked for safety")) }
             }
         case EventType.confirmRequest:
             if let r = try? env.payload(ConfirmRequest.self) { confirm(r) }
@@ -632,7 +632,7 @@ public final class ClientSession {
         case .killAll:
             halt(nack: .escape)
             stopped = true
-            overlay?.model.set(state: .paused, text: "Stopped")
+            overlay?.model.set(state: .paused, text: String(localized: "Stopped"))
         }
     }
 

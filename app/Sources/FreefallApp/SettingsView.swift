@@ -1,3 +1,4 @@
+import AppKit
 import FreefallClient
 import FreefallCore
 import SwiftUI
@@ -27,7 +28,7 @@ struct SettingsView: View {
         NavigationSplitView {
             List(Pane.allCases, selection: $pane) { p in
                 Label {
-                    Text(p.rawValue).font(T.body)
+                    Text(LocalizedStringKey(p.rawValue)).font(T.body)
                 } icon: {
                     Image(systemName: p.icon.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
                         .frame(width: 20, height: 20)
@@ -51,7 +52,7 @@ struct SettingsView: View {
             .formStyle(.grouped)
             .toggleStyle(CanopySwitch())
             .safeAreaInset(edge: .top, spacing: 0) {
-                Text((pane ?? .general).rawValue).font(T.title).foregroundStyle(P.ink)
+                Text(LocalizedStringKey((pane ?? .general).rawValue)).font(T.title).foregroundStyle(P.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20).padding(.top, 14)
             }
@@ -77,10 +78,36 @@ struct SettingsView: View {
                     Text("Careful waits for the screen to settle after every step.").font(T.callout).foregroundStyle(P.ink2)
                 }
                 Toggle("Show the buddy", isOn: $state.showBuddy)
+                Toggle(isOn: $state.buddyOnlyWhenActive) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Only while I talk or a task runs")
+                        Text("Hidden when idle. Hold \(state.talkKey.display) to bring it up.").font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
+                .disabled(!state.showBuddy)
                 Toggle("Follow my cursor when idle", isOn: $state.followCursor)
+                    .disabled(!state.showBuddy || state.buddyOnlyWhenActive)
             }
+            languageSection
             safetySection
             brainSection
+        }
+    }
+
+    var languageSection: some View {
+        Section(header: FormHeader("Language")) {
+            Picker("Language", selection: $state.language) {
+                Text("System").tag("system")
+                Text(verbatim: "한국어").tag("ko")
+                Text(verbatim: "English").tag("en")
+            }
+            if state.language != state.launchLanguage {
+                LabeledContent {
+                    Button("Restart now") { AppDelegate.relaunch() }
+                } label: {
+                    Text("Applies after Freefall restarts.").font(T.callout).foregroundStyle(P.ink2)
+                }
+            }
         }
     }
 
@@ -138,10 +165,10 @@ struct SettingsView: View {
     var statusDot: some View {
         let (text, color): (String, Color) = {
             switch state.status {
-            case .connected: return ("Connected", P.landed)
-            case .connecting: return ("Connecting", P.hold)
-            case .unreachable: return ("Not reachable", P.cutaway)
-            case .off: return ("Not connected", P.ink3)
+            case .connected: return (String(localized: "Connected"), P.landed)
+            case .connecting: return (String(localized: "Connecting"), P.hold)
+            case .unreachable: return (String(localized: "Not reachable"), P.cutaway)
+            case .off: return (String(localized: "Not connected"), P.ink3)
             }
         }()
         return HStack(spacing: 5) {
@@ -209,7 +236,7 @@ struct SettingsView: View {
         }
     }
 
-    func permissionRow(_ name: String, _ ok: Bool, _ pane: String) -> some View {
+    func permissionRow(_ name: LocalizedStringKey, _ ok: Bool, _ pane: String) -> some View {
         LabeledContent(name) {
             HStack {
                 Image(systemName: ok ? "checkmark.circle.fill" : "circle").foregroundStyle(ok ? P.landed : P.ink3)
@@ -221,7 +248,10 @@ struct SettingsView: View {
     var shortcuts: some View {
         Form {
             Section(header: FormHeader("Keys")) {
-                LabeledContent("Push to talk") { Keycap(text: "⌃Space") }
+                LabeledContent("Push to talk") { TalkKeyRecorder(state: state) }
+                if let problem = state.talkKeyProblem {
+                    Text(problem).font(T.callout).foregroundStyle(P.cutaway)
+                }
                 LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
                 LabeledContent("Confirm / cancel") { HStack { Keycap(text: "Return"); Keycap(text: "Esc") } }
             }
@@ -233,7 +263,7 @@ struct SettingsView: View {
             Section(header: FormHeader("Voice")) {
                 LabeledContent("Microphone") { Text("System default").foregroundStyle(P.ink2) }
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
-                Text("The microphone opens only while you hold the talk keys.").font(T.callout).foregroundStyle(P.ink2)
+                Text("The microphone opens only while you hold \(state.talkKey.display).").font(T.callout).foregroundStyle(P.ink2)
             }
         }
     }
@@ -250,5 +280,70 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+}
+
+/// Click, then press the new keys. Esc cancels. The hot key is off while it
+/// listens, so pressing the current shortcut records it instead of talking.
+struct TalkKeyRecorder: View {
+    @ObservedObject var state: AppState
+    @State var monitor: Any?
+    @State var problem: String?
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 8) {
+                Button {
+                    state.recordingShortcut ? stop() : start()
+                } label: {
+                    if state.recordingShortcut {
+                        Text("Press the new keys…").font(T.callout).foregroundStyle(P.canopy)
+                    } else {
+                        Text(verbatim: state.talkKey.display).font(T.mono)
+                    }
+                }
+                .help(Text("Click, then press the keys you want. Esc cancels."))
+                if state.talkKey != .default && !state.recordingShortcut {
+                    Button("Reset") { state.talkKey = .default }
+                }
+            }
+            if let problem { Text(problem).font(T.caption).foregroundStyle(P.cutaway) }
+        }
+        .onDisappear { stop() }
+    }
+
+    func start() {
+        problem = nil
+        state.recordingShortcut = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            let mods = TalkKey.Mods(e.modifierFlags)
+            if e.keyCode == 53 && mods.isEmpty { stop(); return nil }  // Esc: keep the old keys
+            let k = TalkKey(keyCode: UInt32(e.keyCode), modifiers: mods)
+            switch k.problem {
+            case .needsModifier?: problem = String(localized: "Add ⌃, ⌥ or ⌘ (or use an F-key) so typing never triggers it.")
+            case .reserved?: problem = String(localized: "Esc is the stop key. Pick other keys.")
+            case nil:
+                state.talkKey = k
+                stop()
+            }
+            return nil  // the keys are for the recorder, not the window
+        }
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if state.recordingShortcut { state.recordingShortcut = false }
+    }
+}
+
+extension TalkKey.Mods {
+    init(_ flags: NSEvent.ModifierFlags) {
+        var m: TalkKey.Mods = []
+        if flags.contains(.control) { m.insert(.control) }
+        if flags.contains(.option) { m.insert(.option) }
+        if flags.contains(.shift) { m.insert(.shift) }
+        if flags.contains(.command) { m.insert(.command) }
+        self = m
     }
 }

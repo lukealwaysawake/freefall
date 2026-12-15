@@ -68,7 +68,7 @@ flowchart LR
   </picture>
 </p>
 
-- **Native macOS app.** A menu-bar app with push to talk (hold ⌃Space), an on-screen companion that shows where it is about to act, and three input modes: Dry-run, Background (works inside another app while your pointer stays put) and Drive. See [The macOS app](#the-macos-app).
+- **Native macOS app.** A menu-bar app with push to talk (hold ⌃Space, or any keys you set in Settings > Shortcuts), an on-screen companion that shows where it is about to act (by default only while you talk or a task runs), English and Korean menus, and three input modes: Dry-run, Background (works inside another app while your pointer stays put) and Drive. See [The macOS app](#the-macos-app).
 - **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. No vendor SDKs; every adapter is a thin HTTP client.
 - **Continuous screen.** ScreenCaptureKit capture that only sends changed frames, downscaled and timestamped. Retina and multi-display aware. Hide any app from capture with `--exclude-app <bundle id>`.
 - **Voice in.** Live microphone or a WAV file. Partial transcripts are checked while you speak, and the agent starts as soon as the request is complete.
@@ -161,7 +161,7 @@ To run the brain yourself (another port, your own keys from the environment), st
 freefall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
 ```
 
-Hold ⌃Space to talk, or type in the popover.
+Hold ⌃Space to talk, or type in the popover. ⌃Space also switches input sources on many Macs; Freefall says so and lets you record other keys in Settings > Shortcuts.
 
 **Permissions.** Onboarding walks you through each one and opens the right System Settings page.
 
@@ -169,7 +169,7 @@ Hold ⌃Space to talk, or type in the popover.
 |---|---|
 | Screen Recording | frames for the model |
 | Accessibility | pressing buttons, focusing fields and inserting text; posting input; noticing when you touch the mouse or keyboard |
-| Microphone | push to talk, open only while ⌃Space is held |
+| Microphone | push to talk, open only while the talk key is held |
 | Input Monitoring | only if macOS refuses the listen-only input tap without it |
 
 **Three modes.** Pick one in the popover.
@@ -329,7 +329,7 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 **Where do my keys go?** The app keeps them in your login Keychain and passes the ones the brain needs (your model's key, the Live model's key, and OpenAI's for voice) to the brain it starts, as environment variables of that one process. A brain you start yourself, and the command line, read your environment instead. Keys are never written to files or logs, and provider errors that echo a key back are scrubbed before they are shown or logged.
 
-**What leaves my Mac?** Screen frames, and your voice while you hold ⌃Space, go to the model provider you picked and nowhere else. There is no telemetry. Pick a local model if nothing should leave the machine.
+**What leaves my Mac?** Screen frames, and your voice while you hold the talk key, go to the model provider you picked and nowhere else. There is no telemetry. Pick a local model if nothing should leave the machine.
 
 **Will it take over my mouse?** Only in Drive mode, which you have to allow in Settings. Dry-run posts nothing, and Background acts inside the target app while your pointer stays put. Esc twice stops everything in every mode.
 

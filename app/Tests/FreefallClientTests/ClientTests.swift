@@ -495,6 +495,35 @@ import Testing
         #expect(BuddyState(label: "whatever") == .idle)
     }
 
+    @Test func brainListeningIsIdleUntilTheMicOpens() {
+        let m = BuddyModel()
+        m.setLabel("Listening")
+        #expect(m.state == .idle)
+        #expect(m.labelText.isEmpty)
+        m.micOpen = true
+        m.setLabel("Listening")
+        #expect(m.state == .listening)
+        m.setLabel("Working", detail: "Clicking Search")
+        #expect(m.labelText == "Clicking Search")
+    }
+
+    @Test func onlyWhenActiveHidesTheDropWhileIdle() {
+        let m = BuddyModel()
+        #expect(m.shown)  // default: always drawn
+        m.onlyWhenActive = true
+        #expect(!m.shown)
+        m.set(state: .thinking)
+        #expect(m.shown)
+        m.set(state: .idle)
+        m.requestConfirm(id: "c1", summary: "Press Send", countdown: 3)
+        #expect(m.shown)  // a pending confirmation is never hidden
+        m.answerConfirm(false)
+        #expect(!m.shown)
+        m.set(state: .working)
+        m.visible = false
+        #expect(!m.shown)  // the buddy switch still wins
+    }
+
     @Test func confirmationCountsDownPausesOnHoverAndTimesOutToNo() {
         let m = BuddyModel()
         var answer: Bool?

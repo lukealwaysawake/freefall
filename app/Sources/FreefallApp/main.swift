@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var windows: [String: NSWindow] = [:]
     var hotkey: Hotkey?
     var labelObserver: Any?
+    var talkKeyObserver: Any?
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -35,15 +36,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         state.overlay.model.visible = state.showBuddy
         state.overlay.model.followPointer = state.followCursor
+        state.overlay.model.onlyWhenActive = state.buddyOnlyWhenActive
         state.overlay.show()
         labelObserver = state.$label.sink { [weak self] s in
             self?.statusItem?.button?.image = StatusIcon.image(running: s != .idle)
             self?.statusItem?.button?.setAccessibilityLabel(s == .idle ? "Freefall" : "Freefall, \(s.word)")
         }
 
-        hotkey = Hotkey(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey),
-                        down: { [weak self] in self?.state.startListening() },
-                        up: { [weak self] in self?.state.stopListening() })
+        // Re-register whenever the shortcut changes; off while the recorder listens for keys.
+        talkKeyObserver = state.$talkKey.combineLatest(state.$recordingShortcut).sink { [weak self] key, recording in
+            self?.registerTalkKey(key, paused: recording)
+        }
         if !state.onboarded { show("onboarding") } else { state.connect(); show("home") }
     }
 
@@ -55,6 +58,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return false
     }
 
+    func registerTalkKey(_ key: TalkKey, paused: Bool) {
+        hotkey = nil  // unregister the old one first
+        guard !paused else { return }
+        let hk = Hotkey(keyCode: key.keyCode, modifiers: key.carbonModifiers,
+                        down: { [weak self] in self?.state.startListening() },
+                        up: { [weak self] in self?.state.stopListening() })
+        hotkey = hk.registered ? hk : nil
+        let system = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys") ?? [:]
+        state.talkKeyProblem = !hk.registered ? String(localized: "Another app already uses \(key.display). Pick other keys.")
+            : key.clashesWithSystem(system) ? String(localized: "macOS already uses \(key.display) (for example to switch input sources). Pick other keys in Settings > Shortcuts.")
+            : nil
+        NSLog("Freefall: talk key %@ %@", key.display, hk.registered ? "registered" : "not registered")
+    }
+
     func applicationWillTerminate(_ n: Notification) {
         state.session?.close()
         state.brain.stop()  // only stops a brain this app started
@@ -63,6 +80,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc func togglePopover() {
         guard let b = statusItem?.button else { return }
         if popover.isShown { popover.performClose(nil) } else { popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY) }
+    }
+
+    /// Quit and open this app again (a language change applies at launch).
+    static func relaunch() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; /usr/bin/open \"$0\"",
+                       Bundle.main.bundlePath, String(ProcessInfo.processInfo.processIdentifier)]
+        try? p.run()
+        NSApp.terminate(nil)
     }
 
     func show(_ name: String) {
@@ -154,6 +181,8 @@ enum StatusIcon {
 final class Hotkey {
     var ref: EventHotKeyRef?
     var handler: EventHandlerRef?
+    /// False when the system refused the combination (another app holds it).
+    private(set) var registered = false
     let down: () -> Void
     let up: () -> Void
 
@@ -169,7 +198,8 @@ final class Hotkey {
             if GetEventKind(event) == UInt32(kEventHotKeyPressed) { hk.down() } else { hk.up() }
             return noErr
         }, 2, &types, me, &handler)
-        RegisterEventHotKey(keyCode, modifiers, EventHotKeyID(signature: OSType(0x4646_4C4C), id: 1), GetApplicationEventTarget(), 0, &ref)
+        registered = RegisterEventHotKey(keyCode, modifiers, EventHotKeyID(signature: OSType(0x4646_4C4C), id: 1),
+                                         GetApplicationEventTarget(), 0, &ref) == noErr && ref != nil
     }
 
     deinit {

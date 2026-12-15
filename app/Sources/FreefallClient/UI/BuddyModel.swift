@@ -80,6 +80,15 @@ public final class BuddyModel: ObservableObject {
     @Published public var micLevel: Double = 0
     @Published public var ink: [Ink] = []
     @Published public var visible = true
+    /// Hide the Drop and its pills while nothing happens: it shows while the
+    /// mic is open, a task runs, or a confirmation waits.
+    @Published public var onlyWhenActive = false
+    /// The talk key is held (or Live is on). The brain says "Listening" whenever
+    /// it waits for input; that is shown as listening only while the mic is open.
+    public var micOpen = false
+
+    /// Whether the Drop and its pills are drawn at all.
+    public var shown: Bool { visible && (!onlyWhenActive || state != .idle || confirm != nil) }
     @Published public private(set) var burstStart: Double?
     @Published public private(set) var ripple: (point: CGPoint, time: Double)? {
         didSet {}
@@ -110,8 +119,9 @@ public final class BuddyModel: ObservableObject {
     // MARK: - Commands from the session
 
     public func setLabel(_ label: String, detail: String? = nil) {
-        let s = BuddyState(label: label)
-        set(state: s, text: s == .working ? String((detail ?? label).prefix(28)) : (s == .idle ? "" : label))
+        var s = BuddyState(label: label)
+        if s == .listening && !micOpen { s = .idle }  // ready for input, not hearing anything
+        set(state: s, text: s == .working ? detail.map { String($0.prefix(28)) } : nil)
     }
 
     public func set(state s: BuddyState, text: String? = nil) {
@@ -120,7 +130,7 @@ public final class BuddyModel: ObservableObject {
         labelText = text ?? s.word
         if changed {
             lastStateChange = Self.now
-            Announcer.shared.announce("Freefall is \(labelText.isEmpty ? "idle" : labelText)")
+            Announcer.shared.announce(labelText.isEmpty ? String(localized: "Freefall is idle") : String(localized: "Freefall is \(labelText)"))
         }
         errorStart = s == .error ? Self.now : nil
         if s == .done { burstStart = Self.now }
@@ -135,8 +145,8 @@ public final class BuddyModel: ObservableObject {
 
     public func requestConfirm(id: String, summary: String, countdown: Double) {
         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: Self.now)
-        set(state: .waiting, text: "Waiting for you")
-        Announcer.shared.announce("Freefall wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
+        set(state: .waiting)
+        Announcer.shared.announce(String(localized: "Freefall wants to \(summary.lowercased()) in \(Int(countdown)) seconds"), high: true)
     }
 
     public func answerConfirm(_ approved: Bool) {

@@ -74,22 +74,28 @@ struct OnboardingView: View {
     var copy: Copy {
         switch page {
         case .microphone:
-            return Copy(title: "Let Freefall hear you", body: "Freefall listens only while you hold the talk keys. Audio goes to the model you pick and nowhere else.",
-                        pane: "Privacy_Microphone", waiting: "Waiting for Microphone")
+            return Copy(title: String(localized: "Let Freefall hear you"),
+                        body: String(localized: "Freefall listens only while you hold the talk keys. Audio goes to the model you pick and nowhere else."),
+                        pane: "Privacy_Microphone", waiting: String(localized: "Waiting for Microphone"))
         case .screen:
-            return Copy(title: "Let Freefall see your screen", body: "Freefall looks at your screen only while a task runs, so it knows where to click. Frames go to the model you pick and nowhere else.",
-                        pane: "Privacy_ScreenCapture", waiting: "Waiting for Screen Recording")
+            return Copy(title: String(localized: "Let Freefall see your screen"),
+                        body: String(localized: "Freefall looks at your screen only while a task runs, so it knows where to click. Frames go to the model you pick and nowhere else."),
+                        pane: "Privacy_ScreenCapture", waiting: String(localized: "Waiting for Screen Recording"))
         case .accessibility:
-            return Copy(title: "Let Freefall use your apps", body: "Accessibility lets Freefall press buttons and type for you, and stop the moment you touch the mouse or keyboard.",
-                        pane: "Privacy_Accessibility", waiting: "Waiting for Accessibility")
+            return Copy(title: String(localized: "Let Freefall use your apps"),
+                        body: String(localized: "Accessibility lets Freefall press buttons and type for you, and stop the moment you touch the mouse or keyboard."),
+                        pane: "Privacy_Accessibility", waiting: String(localized: "Waiting for Accessibility"))
         case .model:
-            return Copy(title: "Pick a model", body: "Any provider works. Your key goes to the login Keychain and is handed only to the brain Freefall starts on this Mac.",
+            return Copy(title: String(localized: "Pick a model"),
+                        body: String(localized: "Any provider works. Your key goes to the login Keychain and is handed only to the brain Freefall starts on this Mac."),
                         pane: "", waiting: "")
         case .tryIt:
-            return Copy(title: "Try a dry run", body: "Freefall looks at your screen and plans its steps. Dry run: it draws where it would act and clicks nothing.",
+            return Copy(title: String(localized: "Try a dry run"),
+                        body: String(localized: "Freefall looks at your screen and plans its steps. Dry run: it draws where it would act and clicks nothing."),
                         pane: "", waiting: "")
         case .sayHi:
-            return Copy(title: "Say hi", body: "Hold the two keys and say hello. Let go when you are done.", pane: "", waiting: "")
+            return Copy(title: String(localized: "Say hi"),
+                        body: String(localized: "Hold \(state.talkKey.display) and say hello. Let go when you are done."), pane: "", waiting: "")
         }
     }
 
@@ -104,9 +110,13 @@ struct OnboardingView: View {
             tryIt
         } else if page == .sayHi {
             HStack(spacing: 8) {
-                keycap("control", "⌃", lit: state.listening)
-                Text("+").font(T.body).foregroundStyle(P.ink3)
-                keycap(nil, "space", lit: state.listening, wide: true)
+                let names = ["⌃": "control", "⌥": "option", "⇧": "shift", "⌘": "command"]
+                ForEach(state.talkKey.modifierSymbols, id: \.self) { sym in
+                    keycap(names[sym], sym, lit: state.listening)
+                    Text(verbatim: "+").font(T.body).foregroundStyle(P.ink3)
+                }
+                let key = state.talkKey.keyName
+                keycap(nil, key.count > 1 ? key.lowercased() : key, lit: state.listening, wide: key.count > 2)
             }
             .padding(.bottom, 16)
             HStack(spacing: 10) {
@@ -171,7 +181,7 @@ struct OnboardingView: View {
             }
             .padding(.bottom, 6)
         }
-        Text(chosen.keyHint).font(T.caption).foregroundStyle(P.ink3).padding(.bottom, 12)
+        Text(LocalizedStringKey(chosen.keyHint)).font(T.caption).foregroundStyle(P.ink3).padding(.bottom, 12)
         HStack(spacing: 10) {
             Button("Continue") { next() }.buttonStyle(PrimaryButton())
             if !hasKey {
@@ -203,11 +213,13 @@ struct OnboardingView: View {
                 Text("Model: \(state.providerSpec)").font(T.callout).foregroundStyle(P.ink2).lineLimit(1)
             case .running:
                 ProgressView().controlSize(.mini)
-                Text(state.brainNote ?? (state.status == .connected ? "Planning on your screen" : "Connecting"))
+                Text(state.brainNote ?? (state.status == .connected ? String(localized: "Planning on your screen") : String(localized: "Connecting")))
                     .font(T.callout).foregroundStyle(P.ink2).lineLimit(1)
             case .done(let n, let said):
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(P.landed).font(.system(size: 12))
-                Text((said.isEmpty ? "" : "\u{201C}\(said)\u{201D}\n") + "Planned \(n) step\(n == 1 ? "" : "s"). Nothing was clicked or typed.")
+                Text((said.isEmpty ? "" : "\u{201C}\(said)\u{201D}\n")
+                     + (n == 1 ? String(localized: "Planned 1 step. Nothing was clicked or typed.")
+                               : String(localized: "Planned \(n) steps. Nothing was clicked or typed.")))
                     .font(T.callout).foregroundStyle(P.ink2).lineLimit(3)
             case .failed(let why):
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(P.cutaway).font(.system(size: 12))

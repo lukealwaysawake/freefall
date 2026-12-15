@@ -53,7 +53,7 @@ struct ModeSegments: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(disabled ? "Turn on Allow Drive mode in Settings first" : m.note)
+                .help(disabled ? String(localized: "Turn on Allow Drive mode in Settings first") : m.note)
                 .accessibilityLabel(m.title)
                 .accessibilityAddTraits(mode == m ? .isSelected : [])
             }
@@ -67,16 +67,16 @@ struct ModeSegments: View {
 extension InputMode {
     var title: String {
         switch self {
-        case .dryRun: return "Dry-run"
-        case .background: return "Background"
-        case .drive: return "Drive"
+        case .dryRun: return String(localized: "Dry-run")
+        case .background: return String(localized: "Background")
+        case .drive: return String(localized: "Drive")
         }
     }
     var note: String {
         switch self {
-        case .dryRun: return "Shows what it would do. Nothing is clicked."
-        case .background: return "Works inside the target app. Your pointer stays put."
-        case .drive: return "Uses your real mouse and keyboard. Move to take over."
+        case .dryRun: return String(localized: "Shows what it would do. Nothing is clicked.")
+        case .background: return String(localized: "Works inside the target app. Your pointer stays put.")
+        case .drive: return String(localized: "Uses your real mouse and keyboard. Move to take over.")
         }
     }
 }
@@ -110,7 +110,7 @@ struct StepGlyph: View {
 }
 
 struct SectionHeader: View {
-    let text: String
+    let text: LocalizedStringKey
     var trailing: AnyView? = nil
     var body: some View {
         HStack {
@@ -175,14 +175,14 @@ struct CanopySwitch: ToggleStyle {
 }
 
 struct FormHeader: View {
-    let text: String
-    init(_ text: String) { self.text = text }
+    let text: LocalizedStringKey
+    init(_ text: LocalizedStringKey) { self.text = text }
     var body: some View { Text(text).font(T.caption).foregroundStyle(P.ink3) }
 }
 
 func formatDuration(_ s: Double) -> String {
     if s < 10 { return String(format: "%.1f s", s) }
     if s < 60 { return String(format: "%.0f s", s) }
-    if s < 3600 { return String(format: "%.0f min", s / 60) }
-    return String(format: "%.0f h", s / 3600)
+    if s < 3600 { return String(format: String(localized: "%.0f min"), s / 60) }
+    return String(format: String(localized: "%.0f h"), s / 3600)
 }

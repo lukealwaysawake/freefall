@@ -57,6 +57,29 @@ final class AppState: ObservableObject {
     @Published var countdown: Int { didSet { defaults.set(countdown, forKey: "countdown") } }
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
+    /// Draw the buddy only while the talk key is held or a task runs.
+    @Published var buddyOnlyWhenActive: Bool {
+        didSet { defaults.set(buddyOnlyWhenActive, forKey: "buddyOnlyWhenActive"); overlay.model.onlyWhenActive = buddyOnlyWhenActive }
+    }
+    /// Push-to-talk shortcut; the app delegate re-registers it on change.
+    @Published var talkKey: TalkKey {
+        didSet {
+            defaults.set(Int(talkKey.keyCode), forKey: "talkKeyCode")
+            defaults.set(talkKey.modifiers.rawValue, forKey: "talkKeyMods")
+        }
+    }
+    /// The shortcut recorder is waiting for keys: the hot key is off meanwhile.
+    @Published var recordingShortcut = false
+    /// Set when the talk key could not be registered (another app holds it).
+    @Published var talkKeyProblem: String?
+    /// "system", "ko" or "en": this app's own language (AppleLanguages in its
+    /// defaults), applied at the next launch.
+    @Published var language: String {
+        didSet {
+            if language == "system" { defaults.removeObject(forKey: "AppleLanguages") } else { defaults.set([language], forKey: "AppleLanguages") }
+        }
+    }
+    let launchLanguage: String
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
     @Published var letModelSeeFreefall: Bool { didSet { defaults.set(letModelSeeFreefall, forKey: "seeFreefall") } }
     @Published var onboarded: Bool { didSet { defaults.set(onboarded, forKey: "onboarded") } }
@@ -99,6 +122,12 @@ final class AppState: ObservableObject {
         countdown = d.object(forKey: "countdown") as? Int ?? 3
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
+        buddyOnlyWhenActive = d.object(forKey: "buddyOnlyWhenActive") as? Bool ?? true
+        talkKey = TalkKey.stored(keyCode: d.object(forKey: "talkKeyCode") as? Int, modifiers: d.object(forKey: "talkKeyMods") as? Int)
+        let own = (d.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "ai.freefall.app")?["AppleLanguages"] as? [String])?.first ?? ""
+        let lang = own.hasPrefix("ko") ? "ko" : own.hasPrefix("en") ? "en" : "system"
+        language = lang
+        launchLanguage = lang
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeFreefall = d.bool(forKey: "seeFreefall")
         onboarded = d.bool(forKey: "onboarded")
@@ -132,7 +161,7 @@ final class AppState: ObservableObject {
     var missingKey: String? {
         let p = BrainLaunch.provider(named: provider)
         guard let account = p.keyAccount, !KeychainStore.has(account: account) else { return nil }
-        return "\(p.name) needs a key. Paste it in Settings > Models."
+        return String(localized: "\(p.name) needs a key. Paste it in Settings > Models.")
     }
 
     var current: TaskRecord? { tasks.first { $0.state == "active" } }
@@ -150,7 +179,7 @@ final class AppState: ObservableObject {
             openSession()
             return
         }
-        brainNote = brain.running ? nil : "Starting the brain"
+        brainNote = brain.running ? nil : String(localized: "Starting the brain")
         let accounts = keyAccountsForBrain
         brain.ensure(brainURL: brainURL, providerSpec: providerSpec, keys: { KeychainStore.keys(for: accounts) }) { [weak self] outcome in
             guard let self else { return }
@@ -222,7 +251,12 @@ final class AppState: ObservableObject {
             if !l.on && self.live { self.endLive(notify: false) }
         }
         s.events.say = { [weak self] text in self?.demoSaid = text }
-        s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
+        s.events.label = { [weak self] l in
+            guard let self else { return }
+            // "Listening" from the brain means ready for input; only an open mic is listening.
+            let b = BuddyState(label: l.label)
+            self.label = b == .listening && !self.listening && !self.live ? .idle : b
+        }
         s.events.task = { [weak self] t in self?.taskUpdated(t) }
         s.events.commandDone = { [weak self] c, out in self?.commandDone(c, out) }
         s.events.clock = { [weak self] c in self?.clock(c) }
@@ -254,7 +288,7 @@ final class AppState: ObservableObject {
     /// the picked model, or the scripted Demo model when no key is set.
     func runDemo() {
         if let missing = missingKey {
-            demo = .failed(missing + " Or go back and pick the Demo model.")
+            demo = .failed(missing + " " + String(localized: "Or go back and pick the Demo model."))
             return
         }
         demo = .running
@@ -272,7 +306,7 @@ final class AppState: ObservableObject {
         guard t.task_id == demoTaskID, t.state == "done" || t.state == "stopped" else { return }
         let planned = tasks.first { $0.id == t.task_id }?.steps.count ?? 0
         demo = t.state == "done" ? .done(planned: planned, said: demoSaid)
-            : .failed(t.notes?.last ?? "The dry run stopped before it finished.")
+            : .failed(t.notes?.last ?? String(localized: "The dry run stopped before it finished."))
         forcedMode = nil
         connect()
     }
@@ -297,11 +331,12 @@ final class AppState: ObservableObject {
             self.session?.sendAudio(c, seq: self.audioSeq)
         }
         do { try mic.start() } catch {
-            overlay.model.showError("Microphone unavailable")
+            overlay.model.showError(String(localized: "Microphone unavailable"))
             return
         }
         live = true
-        liveDetail = "Starting"
+        overlay.model.micOpen = true
+        liveDetail = String(localized: "Starting")
         if let session, status == .connected { session.startLive(provider: LiveProviders.forApp(liveProvider)) } else if status != .connecting { connect() }
         overlay.model.set(state: .listening)
     }
@@ -311,12 +346,13 @@ final class AppState: ObservableObject {
         live = false
         liveDetail = nil
         mic.stop()
+        overlay.model.micOpen = false
         if notify { session?.stopLive() }
         overlay.model.setMicLevel(0)
         overlay.model.set(state: .idle)
     }
 
-    /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
+    /// Push to talk: hold the talk key (⌃Space unless changed). In Live mode the mic is already open.
     func startListening() {
         guard !listening, !live else { return }
         if session == nil || status != .connected { connect() }
@@ -330,9 +366,10 @@ final class AppState: ObservableObject {
         do {
             try mic.start()
             listening = true
+            overlay.model.micOpen = true
             overlay.model.set(state: .listening)
         } catch {
-            overlay.model.showError("Microphone unavailable")
+            overlay.model.showError(String(localized: "Microphone unavailable"))
         }
     }
 
@@ -340,6 +377,7 @@ final class AppState: ObservableObject {
         guard listening, !live else { return }
         mic.stop()
         listening = false
+        overlay.model.micOpen = false
         session?.endAudio()
         overlay.model.set(state: .thinking)
     }
@@ -387,20 +425,20 @@ extension Step {
     static func words(for line: String) -> String {
         guard let c = CommandParser.parse(line)?.command else { return line }
         switch c {
-        case .type(let t): return "Typed \"\(t)\""
-        case .click: return "Clicked"
-        case .double: return "Double-clicked"
-        case .press(let k): return "Pressed \(k.joined(separator: "+"))"
-        case .scroll: return "Scrolled"
-        case .drag: return "Dragged"
-        case .move: return "Moved"
-        case .wait(let ms): return "Waited \(ms) ms"
-        case .say(let t): return "Said \"\(t)\""
-        case .done(let t): return t.isEmpty ? "Done" : t
-        case .inspect: return "Looked closer"
-        case .pressElement: return "Pressed"
-        case .typeElement(_, let t): return "Typed \"\(t)\""
-        case .focusElement: return "Focused"
+        case .type(let t): return String(localized: "Typed \"\(t)\"")
+        case .click: return String(localized: "Clicked")
+        case .double: return String(localized: "Double-clicked")
+        case .press(let k): return String(localized: "Pressed \(k.joined(separator: "+"))")
+        case .scroll: return String(localized: "Scrolled")
+        case .drag: return String(localized: "Dragged")
+        case .move: return String(localized: "Moved")
+        case .wait(let ms): return String(localized: "Waited \(ms) ms")
+        case .say(let t): return String(localized: "Said \"\(t)\"")
+        case .done(let t): return t.isEmpty ? String(localized: "Done") : t
+        case .inspect: return String(localized: "Looked closer")
+        case .pressElement: return String(localized: "Pressed")
+        case .typeElement(_, let t): return String(localized: "Typed \"\(t)\"")
+        case .focusElement: return String(localized: "Focused")
         default: return line
         }
     }

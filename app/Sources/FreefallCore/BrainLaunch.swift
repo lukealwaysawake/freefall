@@ -91,9 +91,9 @@ public enum BrainLaunch {
     /// in the app are not pushed to it.
     public static func externalBrainNote(brainURL: String, provider name: String, keySaved: Bool) -> String {
         let p = provider(named: name)
-        var note = "Using the brain already running at \(brainURL)."
+        var note = String(localized: "Using the brain already running at \(brainURL).")
         if let account = p.keyAccount, keySaved {
-            note += " Your \(p.name) key is saved in Freefall, but this brain was started outside the app and uses its own environment (\(account))."
+            note += String(localized: " Your \(p.name) key is saved in Freefall, but this brain was started outside the app and uses its own environment (\(account)).")
         }
         return note
     }

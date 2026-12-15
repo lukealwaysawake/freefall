@@ -16,6 +16,12 @@ struct PopoverView: View {
                 brainProblem(note).padding(.horizontal, 14).padding(.bottom, 10)
             }
             askField.padding(.horizontal, 14)
+            if let problem = state.talkKeyProblem {
+                Text(problem).font(T.caption).foregroundStyle(P.cutaway)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16).padding(.top, 6)
+            }
             mode.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 12)
             if let t = state.current {
                 Divider().overlay(P.hairline)
@@ -32,12 +38,12 @@ struct PopoverView: View {
 
     var statusText: (String, Color) {
         switch state.status {
-        case .off: return ("Not connected", P.ink3)
-        case .connecting: return ("Connecting", P.hold)
-        case .unreachable: return ("Not reachable", P.cutaway)
+        case .off: return (String(localized: "Not connected"), P.ink3)
+        case .connecting: return (String(localized: "Connecting"), P.hold)
+        case .unreachable: return (String(localized: "Not reachable"), P.cutaway)
         case .connected:
             let s = state.label
-            return s == .idle ? ("Ready", P.landed) : (s.word, s.dot)
+            return s == .idle ? (String(localized: "Ready"), P.landed) : (s.word, s.dot)
         }
     }
 
@@ -95,7 +101,7 @@ struct PopoverView: View {
                 .foregroundStyle(P.ink)
                 .focused($askFocused)
                 .onSubmit { state.ask(state.draft) }
-            Keycap(text: "⌃Space")
+            Keycap(text: state.talkKey.display)
         }
         .padding(.leading, 6)
         .padding(.trailing, 8)
@@ -110,7 +116,7 @@ struct PopoverView: View {
             Circle().fill(state.live ? P.canopy : P.ink3).frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Live").font(T.label).foregroundStyle(P.ink)
-                Text(state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts")
+                Text(state.live ? (state.liveDetail ?? String(localized: "Listening and watching")) : String(localized: "Talk while it watches and acts"))
                     .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
             }
             Spacer()
@@ -125,7 +131,7 @@ struct PopoverView: View {
             liveToggle.padding(.bottom, 3)
             ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
             Text(BrainLaunch.provider(named: state.provider).scripted
-                 ? "The Demo model always runs as a dry run: it plans and clicks nothing."
+                 ? String(localized: "The Demo model always runs as a dry run: it plans and clicks nothing.")
                  : state.mode.note).font(T.callout).foregroundStyle(P.ink2)
                 .animation(Theme.Motion.snappy, value: state.mode)
         }
@@ -220,8 +226,8 @@ struct PopoverView: View {
 
     func ago(_ d: Date) -> String {
         let s = Date().timeIntervalSince(d)
-        if s < 3600 { return "\(max(1, Int(s / 60))) m" }
-        if s < 86400 { return "\(Int(s / 3600)) h" }
+        if s < 3600 { return String(localized: "\(max(1, Int(s / 60))) m") }
+        if s < 86400 { return String(localized: "\(Int(s / 3600)) h") }
         let f = DateFormatter()
         f.dateFormat = "EEE"
         return f.string(from: d)

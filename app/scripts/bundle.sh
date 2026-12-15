@@ -29,6 +29,10 @@ make_app() {
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$BIN/$exe" "$app/Contents/MacOS/$name"
   cp "$plist" "$app/Contents/Info.plist"
+  # UI translations (Freefall only): Resources/<lang>.lproj/Localizable.strings
+  if [ "$name" = "Freefall" ]; then
+    for l in Resources/*.lproj; do [ -d "$l" ] && cp -R "$l" "$app/Contents/Resources/"; done
+  fi
   printf 'APPL????' > "$app/Contents/PkgInfo"
   if [ -n "$SIGN_ID" ]; then
     codesign --force --options runtime --timestamp --entitlements "$ents" --sign "$SIGN_ID" "$app"
