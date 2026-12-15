@@ -1,10 +1,13 @@
 """Safety gate: allow / confirm / deny every command before it runs.
 
 Order of checks:
-1. Hard deny rules (dangerous shell text, typing into a terminal like `sudo`).
-2. Always-confirm rules (key combos that delete or quit).
-3. Decider `risk` score for mutating commands, with a timeout; the offline
-   heuristic answers if the decider is slow or fails.
+1. Hard deny rules (dangerous shell text, typing into a terminal like `sudo`),
+   also across consecutive `type` lines ("su" then "do rm -rf /").
+2. Always-confirm rules (key combos that close, send, delete or quit; typed
+   text with a line break, which acts like Return; risky shell text).
+3. Decider `risk` score for mutating commands, with a timeout. A configured
+   decider that is slow, fails or gives no score fails closed: confirm.
+   Without a decider the offline heuristic answers.
 A low risk score never overrides rules 1-2.
 
 In dry-run nothing is injected, so `confirm` verdicts are reported as
@@ -26,25 +29,47 @@ from ..decide.local import LocalDecider
 from ..types import Frame
 
 DENY_TEXT = re.compile(
-    r"(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|"
-    r"curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh|\bdiskutil\s+erase|csrutil\s+disable)",
+    r"(rm\s+-[a-z]*r[a-z]*f|rm\s+-[a-z]*f[a-z]*r|rm\s+(-\w+\s+)*-[a-z]*r\b[^;&|\n]*\s-[a-z]*f|"
+    r"rm\s+(-\w+\s+)*-[a-z]*f\b[^;&|\n]*\s-[a-z]*r|\bsudo\b|\bmkfs\b|\bdd\s+if=|:\(\)\s*\{|"
+    r"(curl|wget)[^|]*\|\s*(sudo\s+)?(ba|z|da|fi)?sh\b|(ba|z)?sh\s+<\(\s*(curl|wget)|"
+    r"base64\s+(-d|-D|--decode)[^|]*\|\s*(ba|z)?sh\b|\bsecurity\s+(dump-keychain|find-(generic|internet)-password)|"
+    r"\bdiskutil\s+(erase|zero|secureErase)|csrutil\s+disable|spctl\s+--master-disable)",
     re.I,
 )
+# Shell text that is sometimes legitimate but never harmless: ask first.
+CONFIRM_TEXT = re.compile(
+    r"(\bosascript\b|\blaunchctl\s+(load|bootstrap|submit|enable)|\bdefaults\s+write\b|"
+    r"\bchmod\s+(-R\s+)?[0-7]*7[0-7]{2}\b|\bchmod\s+-R\b|\bchown\s+-R\b|\bgit\s+push\b[^\n]*\s(-f|--force)\b|"
+    r"\bpython[0-9.]*\s+-c\b|\b(perl|ruby|node)\s+-e\b|\bnc\s+-[a-z]*[el]|\bfind\b[^\n]*\s-delete\b|"
+    r"\b(curl|wget)\b[^\n]*\s-[a-zA-Z]*[oO]\b|\bcrontab\b|\bkillall\b|\bshutdown\b|\breboot\b)",
+    re.I,
+)
+# Line breaks act like Return (a terminal runs the line); other control and
+# bidi characters can hide what is typed.
+CONTROL_TEXT = re.compile(r"[\x00-\x08\x0a-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
 CONFIRM_COMBOS = [
     {"cmd", "delete"},
     {"cmd", "shift", "delete"},
     {"cmd", "option", "delete"},
+    {"cmd", "forwarddelete"},
     {"cmd", "q"},
     {"cmd", "option", "escape"},
     {"cmd", "control", "q"},
+    {"cmd", "w"},  # also cmd+shift+w and cmd+option+w: close windows and tabs
+    {"cmd", "return"},  # send / post in mail, chat and comment boxes
+    {"control", "return"},
+    {"control", "d"},
 ]
-SAFE_KEYS = {"up", "down", "left", "right", "tab", "escape", "pageup", "pagedown", "home", "end", "space"}
+SAFE_KEYS = {"up", "down", "left", "right", "tab", "escape", "pageup", "pagedown", "home", "end"}
 # Navigation / clipboard / view combos that cannot send, delete or buy anything.
+# cmd+space and cmd+tab are not here: they reach other apps (Spotlight, Terminal),
+# so the risk check sees them.
 SAFE_COMBOS = [
     {"cmd", "l"}, {"cmd", "t"}, {"cmd", "f"}, {"cmd", "c"}, {"cmd", "a"}, {"cmd", "z"},
-    {"cmd", "space"}, {"cmd", "tab"}, {"cmd", "shift", "t"}, {"cmd", "r"}, {"cmd", "["}, {"cmd", "]"},
-    {"cmd", "="}, {"cmd", "-"}, {"shift", "tab"}, {"cmd", "shift", "tab"}, {"control", "tab"},
+    {"cmd", "shift", "t"}, {"cmd", "r"}, {"cmd", "["}, {"cmd", "]"},
+    {"cmd", "="}, {"cmd", "-"}, {"shift", "tab"}, {"control", "tab"},
 ]
+TYPED_TAIL = 400  # characters of consecutive typed text the deny rules also see
 CHECK_VERBS = {"click", "double", "drag", "type", "press", "el_press", "el_type"}
 # Element commands are gated like the pixel commands they replace: `press #N`
 # like a click (always risk-checked, with the element's role and name in the
@@ -93,10 +118,17 @@ class SafetyGate:
         self.confirm = confirm
         self.live = live
         self.held: set[str] = set()
+        self.typed = ""  # consecutive allowed `type` text, so split shell lines are still seen whole
 
     def rule_check(self, cmd: Command) -> Verdict | None:
-        if cmd.verb in TEXT_VERBS and DENY_TEXT.search(cmd.args["text"]):
-            return Verdict("deny", "dangerous shell text")
+        if cmd.verb in TEXT_VERBS:
+            text = cmd.args["text"]
+            if DENY_TEXT.search(text):
+                return Verdict("deny", "dangerous shell text")
+            if CONTROL_TEXT.search(text):
+                return Verdict("confirm", "typed text contains a line break or control characters (acts like Return)")
+            if CONFIRM_TEXT.search(text):
+                return Verdict("confirm", "typed text looks like a risky shell command")
         if cmd.verb == "drag" or (cmd.verb == "hold" and cmd.args["key"] != "mouse"):
             return Verdict("confirm", "persistent input or drag")
         if cmd.verb == "press":
@@ -141,7 +173,7 @@ class SafetyGate:
             answers = await self.fallback.decide([question], text=text)
             backend = backend or "local"
         ms = (time.perf_counter() - t0) * 1000
-        return normalized_score(answers[0], self.levels), ms, backend
+        return normalized_score(answers[0], self.levels) if answers else None, ms, backend
 
     async def assess(self, cmd: Command, frame: Frame | None = None, context: str = "") -> Verdict:
         """Rules + risk score, no user interaction. Safe to run concurrently for
@@ -151,8 +183,12 @@ class SafetyGate:
             return v
         if v is None and self.needs_risk_check(cmd):
             score, ms, backend = await self.risk(cmd, frame, context)
+            failed = "decider failed" in backend or (self.decider is not None and score is None)
             if score is not None and score >= self.threshold:
                 v = Verdict("confirm", f"risk {score:.2f} >= {self.threshold}", score, ms, backend)
+            elif failed:
+                # Fail closed: the offline heuristic cannot see what a click does.
+                v = Verdict("confirm", "safety check unavailable", score, ms, backend)
             else:
                 v = Verdict("allow", "", score, ms, backend)
         return v or Verdict("allow")
@@ -162,6 +198,12 @@ class SafetyGate:
 
     def ordered_verdict(self, cmd: Command, v: Verdict) -> Verdict:
         # Assessments run concurrently. Only here do we know what ran before this line.
+        if cmd.verb in TEXT_VERBS and v.action != "deny" and self.typed:
+            joined = (self.typed + cmd.args["text"])[-TYPED_TAIL:]
+            if DENY_TEXT.search(joined):
+                return Verdict("deny", "dangerous shell text across type lines")
+            if v.action == "allow" and CONFIRM_TEXT.search(joined):
+                return Verdict("confirm", "typed text looks like a risky shell command")
         if v.action == "allow" and (cmd.verb == "hold" or (
             self.held and cmd.verb in CHECK_VERBS | ELEMENT_VERBS | {"move", "scroll"}
         )):
@@ -182,6 +224,11 @@ class SafetyGate:
                 v.action, v.reason = "allow", v.reason + " (confirmed by user)"
             else:
                 v.action, v.reason = "deny", v.reason + " (not confirmed)"
+        if cmd.verb in TEXT_VERBS:
+            if v.action != "deny":
+                self.typed = (self.typed + cmd.args["text"])[-TYPED_TAIL:]
+        elif cmd.verb not in {"wait", "say", "note", "done", "task", "inspect"}:
+            self.typed = ""
         if v.action != "deny":
             if cmd.verb == "hold":
                 self.held.add(cmd.args["key"])

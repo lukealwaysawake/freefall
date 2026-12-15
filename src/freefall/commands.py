@@ -321,6 +321,9 @@ def parse_line(line: str, *, width: int | None = None, height: int | None = None
         combo = parse_combo(rest.replace(" ", "")) if "+" in rest else parse_combo(tokens[0])
         if combo is None:
             return bad(f"unknown key in {rest!r}")
+        if sum(k not in MODIFIERS for k in combo) > 1:
+            # "press tab+tab+space" or "press s+u+d+o" would type or click past the safety checks.
+            return bad("press takes one key plus modifiers; use type for text")
         return Command("press", {"keys": combo}, raw, index)
 
     if verb in {"hold", "release"}:
