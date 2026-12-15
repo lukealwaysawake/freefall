@@ -546,6 +546,8 @@ final class PermissionsModel: ObservableObject {
         microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
     }
     static func open(_ pane: String) {
-        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(u) }
+        // The PrivacySecurity extension id opens the right list on macOS 13 and later; the old
+        // com.apple.preference.security id lands on the Accessibility features page on macOS 27.
+        if let u = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(pane)") { NSWorkspace.shared.open(u) }
     }
 }
