@@ -7,9 +7,17 @@ import PackageDescription
 let v5: [SwiftSetting] = [.swiftLanguageMode(.v5)]
 
 // With Command Line Tools only, swift-testing's Testing.framework lives outside
-// the default search path. Add it when present (no-op under full Xcode).
-let cltFrameworks = "/Library/Developer/CommandLineTools/Library/Developer/Frameworks"
-let hasCLTTesting = FileManager.default.fileExists(atPath: cltFrameworks + "/Testing.framework")
+// the default search path. Add it only when the active developer directory is
+// the Command Line Tools: on a Mac that also has Xcode selected, the CLT copy
+// is older than Xcode's testing macros and the test build fails.
+let cltRoot = "/Library/Developer/CommandLineTools"
+let cltFrameworks = cltRoot + "/Library/Developer/Frameworks"
+let activeDeveloperDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"]
+    ?? (try? FileManager.default.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link"))
+// No explicit selection: xcode-select falls back to /Applications/Xcode.app when it exists.
+let usesCLT = activeDeveloperDir.map { $0.hasPrefix(cltRoot) }
+    ?? !FileManager.default.fileExists(atPath: "/Applications/Xcode.app/Contents/Developer")
+let hasCLTTesting = usesCLT && FileManager.default.fileExists(atPath: cltFrameworks + "/Testing.framework")
 // The CLT copy of _Testing_Foundation ships without a module, so the
 // Testing+Foundation cross-import overlay is turned off.
 let testSwift: [SwiftSetting] = v5 + (hasCLTTesting
