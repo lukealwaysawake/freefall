@@ -275,6 +275,9 @@ public final class ClientSession {
 
     public func endAudio() { guard sessionID != nil else { return }; connection.send(Envelope(type: EventType.inputAudioEnd, session: sessionID, ts: clock.now(), data: [:])) }
 
+    /// Drop the audio sent since the last end without transcribing it.
+    public func cancelAudio() { guard sessionID != nil else { return }; send(EventType.inputAudioEnd, ["cancel": true]) }
+
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
 
     /// Start the always-on live session (voice + screen). Audio then goes to

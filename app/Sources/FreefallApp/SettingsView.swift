@@ -22,7 +22,8 @@ struct SettingsView: View {
     }
 
     @ObservedObject var state: AppState
-    @State var pane: Pane? = .general
+    /// `-settingsPane Voice` on the command line opens that pane (screenshots).
+    @State var pane: Pane? = Pane(rawValue: UserDefaults.standard.string(forKey: "settingsPane") ?? "") ?? .general
 
     var body: some View {
         NavigationSplitView {
@@ -177,6 +178,7 @@ struct SettingsView: View {
         }
     }
 
+    @State var speechAsked = false
     @State var keyDraft = ""
     @State var keyAccount = "OPENAI_API_KEY"
     @State var keySaved = false
@@ -265,6 +267,51 @@ struct SettingsView: View {
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
                 Text("The microphone opens only while you hold \(state.talkKey.display).").font(T.callout).foregroundStyle(P.ink2)
             }
+            Section(header: FormHeader("Speech recognition")) {
+                Toggle("Recognize speech on this Mac", isOn: $state.localSpeech)
+                if state.localSpeech {
+                    Picker("Language", selection: $state.speechLanguage) {
+                        Text(verbatim: "한국어").tag("ko-KR")
+                        Text(verbatim: "English").tag("en-US")
+                    }
+                    LabeledContent("Permission") {
+                        switch LocalSpeech.status {
+                        case .authorized: Text("Allowed").foregroundStyle(P.ink2)
+                        case .notDetermined: Button("Allow") { LocalSpeech.requestAccess { _ in speechAsked.toggle() } }
+                        default: Button("Open") { PermissionsModel.open("Privacy_SpeechRecognition") }
+                        }
+                    }
+                    .id(speechAsked)
+                }
+                Text(state.localSpeech
+                     ? String(localized: "Apple's on-device recognizer turns your voice into text here: the audio never leaves this Mac and needs no key. Only the text goes to the model.")
+                     : String(localized: "The brain transcribes your voice with its speech-to-text service (an OpenAI key by default)."))
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
+            Section(header: FormHeader("Live")) {
+                Picker("Live model", selection: Binding(get: { state.liveProvider }, set: { v in
+                    guard v != state.liveProvider else { return }
+                    state.liveProvider = v
+                    state.brainSettingsChanged()  // the brain gets the new provider's key at start
+                })) {
+                    ForEach(LiveProviders.choices, id: \.spec) { Text($0.name).tag($0.spec) }
+                    if !LiveProviders.choices.contains(where: { $0.spec == state.liveProvider }) {
+                        Text(verbatim: state.liveProvider).tag(state.liveProvider)
+                    }
+                }
+                if let account = LiveProviders.keyAccount(for: state.liveProvider) {
+                    LabeledContent(account) {
+                        if KeychainStore.has(account: account) {
+                            Text("Saved in Keychain").foregroundStyle(P.ink2)
+                        } else {
+                            Button("Add the key") { pane = .models; keyAccount = account }
+                        }
+                    }
+                    .font(T.callout)
+                }
+                Text("Live streams your voice and screen to this provider while it is on. Anthropic has no realtime voice model, so Live needs a Gemini or OpenAI key.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
         }
     }
 
@@ -283,11 +330,12 @@ struct SettingsView: View {
     }
 }
 
-/// Click, then press the new keys. Esc cancels. The hot key is off while it
-/// listens, so pressing the current shortcut records it instead of talking.
+/// Click, then press the new keys (or press and release modifiers alone, like
+/// ⌥⇧). Esc cancels. The talk key is off while it listens, so pressing the
+/// current shortcut records it instead of talking.
 struct TalkKeyRecorder: View {
     @ObservedObject var state: AppState
-    @State var monitor: Any?
+    @State var monitors: [Any] = []
     @State var problem: String?
 
     var body: some View {
@@ -302,7 +350,7 @@ struct TalkKeyRecorder: View {
                         Text(verbatim: state.talkKey.display).font(T.mono)
                     }
                 }
-                .help(Text("Click, then press the keys you want. Esc cancels."))
+                .help(Text("Click, then press the keys you want, or press and release modifiers alone (like ⌥⇧). Esc cancels."))
                 if state.talkKey != .default && !state.recordingShortcut {
                     Button("Reset") { state.talkKey = .default }
                 }
@@ -315,24 +363,43 @@ struct TalkKeyRecorder: View {
     func start() {
         problem = nil
         state.recordingShortcut = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-            let mods = TalkKey.Mods(e.modifierFlags)
-            if e.keyCode == 53 && mods.isEmpty { stop(); return nil }  // Esc: keep the old keys
-            let k = TalkKey(keyCode: UInt32(e.keyCode), modifiers: mods)
-            switch k.problem {
-            case .needsModifier?: problem = String(localized: "Add ⌃, ⌥ or ⌘ (or use an F-key) so typing never triggers it.")
-            case .reserved?: problem = String(localized: "Esc is the stop key. Pick other keys.")
-            case nil:
-                state.talkKey = k
-                stop()
-            }
-            return nil  // the keys are for the recorder, not the window
+        var peak: TalkKey.Mods = []  // modifiers held together since the last full release
+        monitors = [
+            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+                let mods = TalkKey.Mods(e.modifierFlags)
+                if e.keyCode == 53 && mods.isEmpty { stop(); return nil }  // Esc: keep the old keys
+                peak = []
+                take(TalkKey(keyCode: UInt32(e.keyCode), modifiers: mods))
+                return nil  // the keys are for the recorder, not the window
+            },
+            // Modifiers pressed and released with no other key: ⌥⇧ on its own.
+            NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { e in
+                let mods = TalkKey.Mods(e.modifierFlags)
+                if mods.isEmpty {
+                    if !peak.isEmpty { take(TalkKey(keyCode: TalkKey.modifiersOnly, modifiers: peak)) }
+                    peak = []
+                } else {
+                    peak.formUnion(mods)
+                }
+                return e
+            },
+        ].compactMap { $0 }
+    }
+
+    func take(_ k: TalkKey) {
+        switch k.problem {
+        case .needsModifier?: problem = String(localized: "Add ⌃, ⌥ or ⌘, use an F-key, or hold two modifiers on their own (like ⌥⇧).")
+        case .needsTwoModifiers?: problem = String(localized: "On their own, hold at least two modifiers (like ⌥⇧).")
+        case .reserved?: problem = String(localized: "Esc is the stop key. Pick other keys.")
+        case nil:
+            state.talkKey = k
+            stop()
         }
     }
 
     func stop() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
         if state.recordingShortcut { state.recordingShortcut = false }
     }
 }

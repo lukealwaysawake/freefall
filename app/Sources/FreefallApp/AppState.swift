@@ -68,6 +68,14 @@ final class AppState: ObservableObject {
             defaults.set(talkKey.modifiers.rawValue, forKey: "talkKeyMods")
         }
     }
+    /// Recognize push-to-talk speech on this Mac (Apple's on-device model)
+    /// instead of sending the audio to the brain's speech-to-text.
+    @Published var localSpeech: Bool { didSet { defaults.set(localSpeech, forKey: "localSpeech") } }
+    /// Language of that recognizer, e.g. "ko-KR".
+    @Published var speechLanguage: String { didSet { defaults.set(speechLanguage, forKey: "speechLanguage"); speech = nil } }
+    var speech: LocalSpeech?
+    /// The recognizer of the talk in progress, nil when the brain transcribes it.
+    var talking: LocalSpeech?
     /// The shortcut recorder is waiting for keys: the hot key is off meanwhile.
     @Published var recordingShortcut = false
     /// Set when the talk key could not be registered (another app holds it).
@@ -93,6 +101,8 @@ final class AppState: ObservableObject {
     @Published var listening = false
     @Published var live = false
     @Published var liveDetail: String?
+    /// Why the last Live start failed, until the next try.
+    @Published var liveError: String?
     @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
     /// One line about the brain: who runs it, or what went wrong, in plain words.
     @Published var brainNote: String?
@@ -124,6 +134,8 @@ final class AppState: ObservableObject {
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
         buddyOnlyWhenActive = d.object(forKey: "buddyOnlyWhenActive") as? Bool ?? true
         talkKey = TalkKey.stored(keyCode: d.object(forKey: "talkKeyCode") as? Int, modifiers: d.object(forKey: "talkKeyMods") as? Int)
+        localSpeech = d.object(forKey: "localSpeech") as? Bool ?? true
+        speechLanguage = d.string(forKey: "speechLanguage") ?? (Bundle.main.preferredLocalizations.first == "ko" ? "ko-KR" : "en-US")
         let own = (d.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "ai.freefall.app")?["AppleLanguages"] as? [String])?.first ?? ""
         let lang = own.hasPrefix("ko") ? "ko" : own.hasPrefix("en") ? "en" : "system"
         language = lang
@@ -248,6 +260,12 @@ final class AppState: ObservableObject {
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
             self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
+            if !l.on, l.error != nil {
+                let why = l.missing_key.map { String(localized: "Live needs \($0). Save it in Settings > Models > API keys.") }
+                    ?? String(localized: "Live could not start. Check the key and the network.")
+                self.liveError = why
+                self.overlay.model.showError(why)
+            }
             if !l.on && self.live { self.endLive(notify: false) }
         }
         s.events.say = { [weak self] text in self?.demoSaid = text }
@@ -323,7 +341,9 @@ final class AppState: ObservableObject {
     func setLive(_ on: Bool) {
         if on == live { return }
         if !on { endLive(notify: true); return }
+        liveError = nil
         if listening { stopListening() }
+        mic.onBuffer = nil
         mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
         mic.onChunk = { [weak self] c in
             guard let self, self.live else { return }
@@ -352,25 +372,48 @@ final class AppState: ObservableObject {
         overlay.model.set(state: .idle)
     }
 
-    /// Push to talk: hold the talk key (⌃Space unless changed). In Live mode the mic is already open.
+    /// Push to talk: hold the talk key (⌥⇧ unless changed). In Live mode the mic is already open.
     func startListening() {
         guard !listening, !live else { return }
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
+        let local = localRecognizer()
+        if localSpeech && local == nil && LocalSpeech.status == .notDetermined {
+            LocalSpeech.requestAccess { _ in }  // this press asks; the next one talks
+            overlay.model.showError(String(localized: "Allow Speech Recognition, then hold the talk key again."))
+            return
+        }
         mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
-        mic.onChunk = { [weak self] c in
-            guard let self else { return }
-            self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
+        if let local {
+            // Only the recognized text leaves this Mac.
+            local.begin()
+            mic.onBuffer = { b in local.append(b) }
+            mic.onChunk = nil
+        } else {
+            mic.onBuffer = nil
+            mic.onChunk = { [weak self] c in
+                guard let self else { return }
+                self.audioSeq &+= 1
+                self.session?.sendAudio(c, seq: self.audioSeq)
+            }
         }
         do {
             try mic.start()
+            talking = local
             listening = true
             overlay.model.micOpen = true
             overlay.model.set(state: .listening)
         } catch {
+            local?.cancel()
             overlay.model.showError(String(localized: "Microphone unavailable"))
         }
+    }
+
+    /// The on-device recognizer when it is on, allowed and has this language.
+    func localRecognizer() -> LocalSpeech? {
+        guard localSpeech, LocalSpeech.status == .authorized else { return nil }
+        if speech == nil { speech = LocalSpeech(language: speechLanguage) }
+        return speech
     }
 
     func stopListening() {
@@ -378,8 +421,30 @@ final class AppState: ObservableObject {
         mic.stop()
         listening = false
         overlay.model.micOpen = false
-        session?.endAudio()
         overlay.model.set(state: .thinking)
+        guard let local = talking else { session?.endAudio(); return }
+        talking = nil
+        local.end { [weak self] text in
+            guard let self else { return }
+            guard let text else {
+                self.overlay.model.showError(String(localized: "Didn't catch that. Hold the talk key and try again."))
+                self.overlay.model.set(state: .idle)
+                return
+            }
+            self.ask(text)
+        }
+    }
+
+    /// A key went down while the modifier talk key was held: that was a
+    /// shortcut, not speech. Close the mic and drop what was recorded.
+    func cancelListening() {
+        guard listening, !live else { return }
+        mic.onChunk = nil  // stop() would send the tail
+        mic.stop()
+        listening = false
+        overlay.model.micOpen = false
+        if let local = talking { local.cancel(); talking = nil } else { session?.cancelAudio() }
+        overlay.model.set(state: .idle)
     }
 
     // MARK: - Task bookkeeping

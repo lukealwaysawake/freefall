@@ -39,6 +39,8 @@
 	<string>Freefall looks at your screen so it can see what you ask about and check its own work.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Freefall listens while you hold the talk key so you can ask for things with your voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Freefall turns what you say while holding the talk key into text on this Mac, so your voice never leaves it.</string>
 	<key>NSAccessibilityUsageDescription</key>
 	<string>Freefall uses Accessibility to press buttons and type in apps for you, and to stop the moment you touch the mouse or keyboard.</string>
 	<key>NSHumanReadableCopyright</key>

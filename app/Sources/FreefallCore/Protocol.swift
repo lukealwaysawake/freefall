@@ -126,6 +126,25 @@ public enum LiveProviders {
     public static let appDefault = "gemini-live:gemini-4-live"
     public static let appVendors: Set<String> = ["gemini-live", "gemini", "openai-realtime", "realtime", "openai"]
 
+    public struct Choice: Equatable, Sendable {
+        public let name: String
+        public let spec: String
+        public let keyAccount: String
+    }
+
+    /// What Settings offers. Anthropic has no realtime voice model.
+    public static let choices = [
+        Choice(name: "Gemini Live", spec: appDefault, keyAccount: "GEMINI_API_KEY"),
+        Choice(name: "OpenAI Realtime", spec: "openai-realtime:gpt-realtime-2.1", keyAccount: "OPENAI_API_KEY"),
+    ]
+
+    /// Keychain account (env var name) a live spec needs, nil for an unknown vendor.
+    public static func keyAccount(for spec: String) -> String? {
+        let vendor = spec.split(separator: ":").first.map { $0.lowercased() } ?? ""
+        return ["gemini-live": "GEMINI_API_KEY", "gemini": "GEMINI_API_KEY",
+                "openai-realtime": "OPENAI_API_KEY", "realtime": "OPENAI_API_KEY", "openai": "OPENAI_API_KEY"][vendor]
+    }
+
     /// `spec` when the app may use it, else the default.
     public static func forApp(_ spec: String?) -> String {
         guard let s = spec, let vendor = s.split(separator: ":").first.map(String.init),
@@ -144,6 +163,8 @@ public struct LiveState: Codable, Equatable, Sendable {
     public var provider: String?
     public var fps: Double?
     public var error: String?
+    /// Env var name of the key the live provider lacks (never a value).
+    public var missing_key: String?
 }
 
 public struct LiveTranscript: Codable, Equatable, Sendable {

@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let popover = NSPopover()
     var windows: [String: NSWindow] = [:]
     var hotkey: Hotkey?
+    var modifierKey: ModifierTalkKey?
     var labelObserver: Any?
     var talkKeyObserver: Any?
 
@@ -60,7 +61,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func registerTalkKey(_ key: TalkKey, paused: Bool) {
         hotkey = nil  // unregister the old one first
+        modifierKey = nil
         guard !paused else { return }
+        if key.isModifierOnly {
+            let mk = ModifierTalkKey(key.modifiers, start: { [weak self] in self?.state.startListening() },
+                                     stop: { [weak self] in self?.state.stopListening() },
+                                     cancel: { [weak self] in self?.state.cancelListening() },
+                                     trusted: { [weak self] in self?.registerTalkKey(key, paused: false) })
+            modifierKey = mk
+            // Watching other apps' keys needs Accessibility; without it only Freefall's own windows see ⌥⇧.
+            state.talkKeyProblem = mk.trusted ? nil
+                : String(localized: "\(key.display) on its own needs Accessibility. Turn on Freefall in System Settings > Privacy & Security > Accessibility.")
+            NSLog("Freefall: talk key %@ %@", key.display, mk.trusted ? "watched" : "waiting for Accessibility")
+            return
+        }
         let hk = Hotkey(keyCode: key.keyCode, modifiers: key.carbonModifiers,
                         down: { [weak self] in self?.state.startListening() },
                         up: { [weak self] in self?.state.stopListening() })
@@ -205,6 +219,83 @@ final class Hotkey {
     deinit {
         if let ref { UnregisterEventHotKey(ref) }
         if let handler { RemoveEventHandler(handler) }
+    }
+}
+
+/// Push to talk on modifiers alone (⌥⇧): flagsChanged and keyDown monitors
+/// drive a ModifierHold. Global monitors only see other apps' keys with
+/// Accessibility, so without it this polls for the grant and calls `trusted`.
+final class ModifierTalkKey {
+    var hold: ModifierHold
+    var monitors: [Any] = []
+    var timer: DispatchWorkItem?
+    var watch: Timer?
+    let trusted: Bool
+    let start: () -> Void, stop: () -> Void, cancel: () -> Void
+
+    init(_ mods: TalkKey.Mods, start: @escaping () -> Void, stop: @escaping () -> Void,
+         cancel: @escaping () -> Void, trusted onTrusted: @escaping () -> Void) {
+        hold = ModifierHold(target: mods)
+        self.start = start
+        self.stop = stop
+        self.cancel = cancel
+        trusted = AXIsProcessTrusted()
+        let flags: (NSEvent) -> Void = { [weak self] e in self?.run { $0.flags(TalkKey.Mods(e.modifierFlags)) } }
+        let key: (NSEvent) -> Void = { [weak self] _ in self?.run { $0.keyDown() } }
+        monitors = [
+            NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: flags),
+            NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: key),
+            NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { flags($0); return $0 },
+            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { key($0); return $0 },
+        ].compactMap { $0 }
+        if !trusted {
+            watch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { t in
+                guard AXIsProcessTrusted() else { return }
+                t.invalidate()
+                DispatchQueue.main.async(execute: onTrusted)  // re-add the monitors now that they can see
+            }
+        }
+    }
+
+    func run(_ step: (inout ModifierHold) -> ModifierHold.Action) {
+        switch step(&hold) {
+        case .none: break
+        case .arm:
+            timer?.cancel()
+            let w = DispatchWorkItem { [weak self] in self?.run { $0.fire() } }
+            timer = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + ModifierHold.delay, execute: w)
+        case .disarm: timer?.cancel(); timer = nil
+        case .start:
+            start()
+            check()
+        case .stop: stop()
+        case .cancel: cancel()
+        }
+    }
+
+    /// While talking, compare with the live modifier state now and then: a
+    /// release can go unseen (a password field turns global key events off),
+    /// and the mic must not stay open.
+    func check() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, self.hold.phase == .active else { return }
+            let f = CGEventSource.flagsState(.combinedSessionState)
+            var now: TalkKey.Mods = []
+            if f.contains(.maskControl) { now.insert(.control) }
+            if f.contains(.maskAlternate) { now.insert(.option) }
+            if f.contains(.maskShift) { now.insert(.shift) }
+            if f.contains(.maskCommand) { now.insert(.command) }
+            self.run { $0.flags(now) }
+            self.check()
+        }
+    }
+
+    deinit {
+        monitors.forEach(NSEvent.removeMonitor)
+        timer?.cancel()
+        watch?.invalidate()
+        if hold.phase == .active { cancel() }
     }
 }
 

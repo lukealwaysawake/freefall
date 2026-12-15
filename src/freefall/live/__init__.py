@@ -11,7 +11,7 @@ from .resolve import Found, ProviderGrounder, Resolver, match_ax
 
 __all__ = [
     "LIVE_PROMPT", "TOOLS", "LiveAgent", "LiveBackend", "LiveEvent", "Usage", "PRICES",
-    "Found", "ProviderGrounder", "Resolver", "match_ax", "make_backend", "DEFAULT_LIVE",
+    "Found", "ProviderGrounder", "Resolver", "match_ax", "make_backend", "DEFAULT_LIVE", "live_missing_key",
 ]
 
 DEFAULT_LIVE = "gemini-live:gemini-4-live"
@@ -26,6 +26,20 @@ LIVE_VENDORS = {
     "dashscope": "qwen",
     "fake": "fake",
 }
+
+
+# The config vendor whose key each backend module reads.
+KEY_VENDORS = {"gemini": "gemini", "openai": "openai", "qwen": "dashscope"}
+
+
+def live_missing_key(spec: str | None, config) -> str | None:
+    """Name of the env var the live provider needs when no key is set, else None."""
+    vendor, _ = split_spec(spec or DEFAULT_LIVE)
+    key_vendor = KEY_VENDORS.get(LIVE_VENDORS.get(vendor, ""))
+    if key_vendor is None or config.api_key(key_vendor):
+        return None
+    envs = config.key_envs.get(key_vendor) or [f"{key_vendor.upper()}_API_KEY"]
+    return envs[0]
 
 
 def make_backend(spec: str | None, config, **kw) -> LiveBackend:

@@ -68,7 +68,7 @@ flowchart LR
   </picture>
 </p>
 
-- **Native macOS app.** A menu-bar app with push to talk (hold ⌃Space, or any keys you set in Settings > Shortcuts), an on-screen companion that shows where it is about to act (by default only while you talk or a task runs), English and Korean menus, and three input modes: Dry-run, Background (works inside another app while your pointer stays put) and Drive. See [The macOS app](#the-macos-app).
+- **Native macOS app.** A menu-bar app with push to talk (hold ⌥⇧ on its own, or any keys you set in Settings > Shortcuts; speech is recognized on the Mac by default), an on-screen companion that shows where it is about to act (by default only while you talk or a task runs), English and Korean menus, and three input modes: Dry-run, Background (works inside another app while your pointer stays put) and Drive. See [The macOS app](#the-macos-app).
 - **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. No vendor SDKs; every adapter is a thin HTTP client.
 - **Continuous screen.** ScreenCaptureKit capture that only sends changed frames, downscaled and timestamped. Retina and multi-display aware. Hide any app from capture with `--exclude-app <bundle id>`.
 - **Voice in.** Live microphone or a WAV file. Partial transcripts are checked while you speak, and the agent starts as soon as the request is complete.
@@ -129,7 +129,7 @@ Live mode keeps one realtime multimodal model connected: it hears you continuous
 - **Privacy.** With a target app set, only that app is captured and read: accessibility lookups read the target app only, password field values are never read, and anything outside the target app's windows is masked out of the frames.
 - **Providers.** `live_provider` in `freefall.toml`: `gemini-live:<model>` (default) or `openai-realtime:<model>`. `qwen:<model>` (Qwen Omni realtime) is experimental and untested: the CLI can use it, the app never offers it. `fake:fixture` runs offline for tests.
 
-Turn it on with **Live** in the app's popover, or headless with `app/build/freefall-client connect --target-app FixtureApp --mode background --live`. `freefall bench live` compares Live mode with the planner loop on `FixtureApp`.
+Live needs a realtime voice model: Gemini Live (`GEMINI_API_KEY`, the default) or OpenAI Realtime (`OPENAI_API_KEY`); pick one in Settings > Voice. Anthropic has no realtime voice model. Without the key the popover says which one is missing. Turn it on with **Live** in the app's popover, or headless with `app/build/freefall-client connect --target-app FixtureApp --mode background --live`. `freefall bench live` compares Live mode with the planner loop on `FixtureApp`.
 
 Live mode is a preview. Results with real models are still being measured, and the OpenAI Realtime backend has not been run against the live API yet.
 
@@ -161,7 +161,9 @@ To run the brain yourself (another port, your own keys from the environment), st
 freefall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
 ```
 
-Hold ⌃Space to talk, or type in the popover. ⌃Space also switches input sources on many Macs; Freefall says so and lets you record other keys in Settings > Shortcuts.
+Hold ⌥⇧ to talk, or type in the popover. The mic opens after you hold the two keys alone for a moment, and a key pressed meanwhile cancels it, so ⌥⇧ shortcuts in other apps keep working. Watching modifiers in other apps needs Accessibility, which Freefall asks for anyway. Record other keys in Settings > Shortcuts (⌃Space, the old default, switches input sources on many Macs).
+
+What you say is turned into text on the Mac by Apple's on-device recognizer (Korean or English, Settings > Voice): the audio never leaves it, no key is needed, and only the text reaches the brain. Turn that off to send the audio to the brain's speech-to-text instead (`stt`, OpenAI by default).
 
 **Permissions.** Onboarding walks you through each one and opens the right System Settings page.
 

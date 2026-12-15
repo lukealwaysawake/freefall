@@ -82,3 +82,10 @@ Anthropic `claude-haiku-5-5`로 Background 모드를 직접 돌려 본 결과입
 19. **사용자 답을 기다리는 상태가 없음**: `say`로 확인을 물은 뒤에도 루프가 계속 돌아, 같은 말을 6번 반복하고 API도 6번 호출한 뒤 `max_turns`로 끝났습니다. `say`만 있는 턴은 "사용자 대기"로 끝내고, 답이 오면 같은 작업을 이어가게 합니다.
 20. **다른 Space에 있는 앱은 Background 모드로 못 봄**: 캡처는 현재 Space에 떠 있는 창만 허용합니다(`CaptureSource.capturable`). 사용자가 전체 화면 앱을 쓰는 중이면 일반 앱 창은 데스크톱 Space에 있어서, 작업이 "no capturable window"로 바로 실패합니다. 시작할 때 잠깐 재시도하고, `SCContentFilter(desktopIndependentWindow:)`로 다른 Space의 창을 캡처하는 방법을 검토합니다. 테스트용 FixtureApp은 `FIXTURE_ACCESSORY=1`(Dock 아이콘 없는 앱으로 실행, 전체 화면 Space에 같이 뜸)로 우회했습니다.
 21. **brain 로그 노이즈**: 앱이 포트를 확인하려고 연결할 때마다 `InvalidMessage` traceback이 남고, 종료할 때 `Fatal Python error: _enter_buffered_busy`(stdin을 읽는 데몬 스레드)가 찍힙니다. 확인용 연결은 조용히 넘기고 종료 순서를 정리합니다.
+
+### 음성과 라이브 (2026-12-15)
+
+22. **라이브가 "권한을 줘도" 안 켜지던 원인은 키**: 기본 라이브 모델이 Gemini Live라 `GEMINI_API_KEY`가 필요한데, 키가 없으면 brain이 예외만 남기고 앱에는 아무 설명이 없었습니다. 이제 brain이 `live.state`에 빠진 키 이름(값은 절대 아님)을 담아 보내고, 팝오버에 "라이브에는 GEMINI_API_KEY가 필요해요"라고 표시합니다. 설정 > 음성에서 Gemini Live와 OpenAI Realtime 중에 고르고, 키가 저장됐는지 볼 수 있습니다. Anthropic에는 실시간 음성 모델이 없습니다.
+23. **누르고 말하기 음성 인식을 Mac 안에서**: 기본 STT가 OpenAI라서 OpenAI 키가 없으면 누르고 말하기가 조용히 실패했습니다. 이제 기본으로 Apple 기기 내 음성 인식(`requiresOnDeviceRecognition`)이 글자로 바꾸고, brain에는 글자만 보냅니다. 음성이 Mac 밖으로 나가지 않으니 외부 유출 경계도 좁아집니다. 끄면 예전처럼 brain STT를 씁니다.
+24. **⌥⇧ 단독 단축키(기본값)**: ⌃Space는 대부분의 Mac에서 입력 소스 전환과 겹칩니다. 수정키만 쓰는 조합은 Carbon 핫키로 등록할 수 없어 flagsChanged 모니터로 처리하고, 0.2초 동안 수정키만 누르고 있어야 마이크가 열립니다. 그 사이나 듣는 중에 다른 키가 눌리면 단축키로 보고 취소하며(`input.audio.end`의 `cancel`), 녹음은 보내지 않습니다. 다른 앱의 키를 보려면 손쉬운 사용 권한이 필요해서, 없으면 앱이 그렇게 알려 줍니다.
+

@@ -272,3 +272,51 @@ def test_make_backend_specs():
         assert "unknown live provider" in str(exc)
     else:
         raise AssertionError
+
+
+def test_live_without_a_key_says_which_key_is_missing(monkeypatch):
+    from freefall.live import live_missing_key
+
+    for k in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+
+    class WS:
+        def __init__(self):
+            self.sent = []
+
+        async def send(self, m):
+            self.sent.append(m)
+
+    async def run():
+        s, _ = local_session()
+        s.ws, s.local = WS(), False
+        try:
+            await s.live_start("gemini-live:gemini-4-live")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("live started without a key")
+        return s, [json.loads(m) for m in s.ws.sent if isinstance(m, str)]
+
+    s, sent = asyncio.run(run())
+    states = [m["data"] for m in sent if m["type"] == "live.state"]
+    assert states == [dict(on=False, provider="gemini-live:gemini-4-live", error="missing API key", missing_key="GEMINI_API_KEY")]
+    assert s.live is None
+    cfg = Config()
+    assert live_missing_key("openai-realtime:gpt-realtime-2.1", cfg) == "OPENAI_API_KEY"
+    assert live_missing_key(None, cfg) == "GEMINI_API_KEY"  # the default is Gemini Live
+    assert live_missing_key("fake:fixture", cfg) is None  # needs no key
+    monkeypatch.setenv("GOOGLE_API_KEY", "x")
+    assert live_missing_key("gemini:gemini-4-live", Config()) is None
+
+
+def test_cancelled_push_to_talk_audio_is_dropped_untranscribed():
+    async def run():
+        s, _ = local_session()
+        s.media(bytes([2]) + b"\0" * 12 + tone(0.2))
+        assert len(s.audio) > 0
+        await s.receive(json.dumps({"type": "input.audio.end", "data": {"cancel": True}}))
+        return len(s.audio), s.transcription
+
+    buffered, transcription = asyncio.run(run())
+    assert buffered == 0 and transcription is None

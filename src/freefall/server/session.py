@@ -250,6 +250,9 @@ class Session:
                             }
                         )
             case "input.audio.end":
+                if d.get("cancel") is True:  # a shortcut, not speech: drop it untranscribed
+                    self.audio.clear()
+                    return
                 if (
                     not self.audio
                     or self.transcription
@@ -431,12 +434,20 @@ class Session:
 
     # ------------------------------------------------------------- live mode
     async def live_start(self, provider=None):
-        from ..live import LiveAgent, ProviderGrounder, Resolver, make_backend
+        from ..live import LiveAgent, ProviderGrounder, Resolver, live_missing_key, make_backend
 
         if self.live is not None or self.guard_tripped():
             return
         cfg = self.cfg
-        backend = make_backend(provider or cfg.live_provider, cfg, silence_ms=cfg.live_silence_ms)
+        spec = provider or cfg.live_provider
+        try:
+            backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms)
+        except Exception as exc:
+            # Say which key is missing (its name, never a value) so the app can tell the user.
+            missing = live_missing_key(spec, cfg)
+            await self.emit("live.state", on=False, provider=spec, error=(
+                "missing API key" if missing else "cannot start the live session"), missing_key=missing)
+            raise ValueError("live session failed to start") from exc
         grounder = None
         if cfg.grounder:
             try:

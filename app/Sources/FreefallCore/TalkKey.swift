@@ -1,7 +1,9 @@
 import Foundation
 
-/// The push-to-talk shortcut: one virtual key code plus modifiers. The app
-/// stores it in UserDefaults and registers it as a global hot key.
+/// The push-to-talk shortcut: one virtual key code plus modifiers, or
+/// modifiers held on their own (⌥⇧). The app stores it in UserDefaults and
+/// registers a key combination as a global hot key; modifiers alone are
+/// watched with event monitors (see ModifierHold).
 public struct TalkKey: Equatable, Sendable {
     public struct Mods: OptionSet, Equatable, Sendable {
         public let rawValue: Int
@@ -10,6 +12,7 @@ public struct TalkKey: Equatable, Sendable {
         public static let option = Mods(rawValue: 2)
         public static let shift = Mods(rawValue: 4)
         public static let command = Mods(rawValue: 8)
+        public var count: Int { rawValue.nonzeroBitCount }
     }
 
     public enum Problem: Equatable, Sendable {
@@ -17,6 +20,8 @@ public struct TalkKey: Equatable, Sendable {
         case needsModifier
         /// Esc is the stop key.
         case reserved
+        /// One modifier on its own (⇧, ⌥) is held too often for other things.
+        case needsTwoModifiers
     }
 
     public var keyCode: UInt32
@@ -27,8 +32,13 @@ public struct TalkKey: Equatable, Sendable {
         self.modifiers = modifiers
     }
 
-    /// ⌃Space.
-    public static let `default` = TalkKey(keyCode: 49, modifiers: [.control])
+    /// Key code meaning "no key": the modifiers are held on their own.
+    public static let modifiersOnly: UInt32 = 0xFFFF
+    public var isModifierOnly: Bool { keyCode == Self.modifiersOnly }
+
+    /// ⌥⇧ held on its own. (⌃Space, the old default, selects the previous
+    /// input source on most Macs, so it rarely reached Freefall.)
+    public static let `default` = TalkKey(keyCode: modifiersOnly, modifiers: [.option, .shift])
 
     static let escape: UInt32 = 53
     static let functionKeys: [UInt32: String] = [
@@ -47,14 +57,16 @@ public struct TalkKey: Equatable, Sendable {
 
     /// Why this combination cannot be the talk key, or nil when it can.
     public var problem: Problem? {
+        if isModifierOnly { return modifiers.count >= 2 ? nil : .needsTwoModifiers }
         if keyCode == Self.escape { return .reserved }
         if Self.functionKeys[keyCode] != nil { return nil }  // F-keys never type text
         return modifiers.isDisjoint(with: [.control, .option, .command]) ? .needsModifier : nil
     }
 
-    /// Key name without modifiers ("Space", "K", "F5").
+    /// Key name without modifiers ("Space", "K", "F5"; empty for modifiers alone).
     public var keyName: String {
-        Self.functionKeys[keyCode] ?? Self.named[keyCode] ?? "Key \(keyCode)"
+        if isModifierOnly { return "" }
+        return Self.functionKeys[keyCode] ?? Self.named[keyCode] ?? "Key \(keyCode)"
     }
 
     /// Modifier symbols in the order macOS menus use: ⌃⌥⇧⌘.
@@ -63,7 +75,7 @@ public struct TalkKey: Equatable, Sendable {
             .filter { modifiers.contains($0.0) }.map(\.1)
     }
 
-    /// "⌃Space", "⌥⌘K", "F5".
+    /// "⌥⇧", "⌃Space", "⌥⌘K", "F5".
     public var display: String { modifierSymbols.joined() + keyName }
 
     /// Carbon modifier bits for RegisterEventHotKey (cmdKey, shiftKey, optionKey, controlKey).
@@ -80,6 +92,7 @@ public struct TalkKey: Equatable, Sendable {
     /// the previous input source by default, so it never reaches Freefall).
     /// `hotkeys` is AppleSymbolicHotKeys from com.apple.symbolichotkeys.
     public func clashesWithSystem(_ hotkeys: [String: Any]) -> Bool {
+        if isModifierOnly { return false }  // macOS shortcuts always include a key
         func int(_ v: Any) -> Int? { (v as? Int) ?? (v as? NSNumber)?.intValue ?? (v as? String).flatMap { Int($0) } }
         for case let entry as [String: Any] in hotkeys.values {
             guard let on = entry["enabled"].flatMap(int), on != 0,
