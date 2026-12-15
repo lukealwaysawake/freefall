@@ -38,7 +38,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.overlay.model.visible = state.showBuddy
         state.overlay.model.followPointer = state.followCursor
         state.overlay.model.onlyWhenActive = state.buddyOnlyWhenActive
+        state.overlay.model.showsRequest = state.showRequest
         state.overlay.show()
+        // End-to-end checks: `-qaAsk "words" -qaTarget AppName` on the command
+        // line only (never read from saved defaults) asks once, as if typed in
+        // the popover, and only when the request would work in that app.
+        let args = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        if let q = args["qaAsk"] as? String, let want = args["qaTarget"] as? String {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, self.state.pickTarget(for: q)?.app.name == want else { NSLog("Freefall: qaAsk skipped, target is not %@", want); return }
+                self.state.ask(q)
+            }
+        }
         labelObserver = state.$label.sink { [weak self] s in
             self?.statusItem?.button?.image = StatusIcon.image(running: s != .idle)
             self?.statusItem?.button?.setAccessibilityLabel(s == .idle ? "Freefall" : "Freefall, \(s.word)")

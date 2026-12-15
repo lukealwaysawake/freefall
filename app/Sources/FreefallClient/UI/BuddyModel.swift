@@ -72,6 +72,47 @@ public final class BuddyModel: ObservableObject {
         public var text: String?
     }
 
+    /// What the user asked, floating at the top of the screen while Freefall
+    /// works on it and a moment after. Never takes clicks.
+    public struct Request: Equatable, Identifiable {
+        public enum Outcome: Equatable { case working, done, failed, stopped }
+        public var id = UUID()
+        public var text: String
+        /// The app Freefall works in (background mode), shown under the request.
+        public var app: String?
+        /// The latest thing Freefall said about it.
+        public var reply: String?
+        /// False while a spoken request is still being heard (live partials).
+        public var heard = true
+        public var outcome: Outcome = .working
+        public var start: Double
+        /// Last news about it (a label, a reply): a request nothing touches fades.
+        public var touched: Double
+        public var ended: Double?
+        /// Where the pointer was when it was asked: the banner shows on that screen.
+        public var point: CGPoint
+        /// Live turns are short: one with no news for this long is over.
+        public var idleLimit: Double
+
+        public init(text: String, app: String? = nil, heard: Bool = true, start: Double, touched: Double, point: CGPoint, idleLimit: Double) {
+            self.text = text
+            self.app = app
+            self.heard = heard
+            self.start = start
+            self.touched = touched
+            self.point = point
+            self.idleLimit = idleLimit
+        }
+
+        public static let fade = 0.45
+        /// How long a finished request stays: longer when it did not land.
+        public static func linger(_ o: Outcome) -> Double { o == .done ? 2.6 : 4.5 }
+
+        /// When the banner starts to fade: after the linger, or once idle too long.
+        public var fadeStart: Double { ended.map { $0 + Self.linger(outcome) } ?? (touched + idleLimit) }
+        public func gone(at t: Double) -> Bool { t > fadeStart + Self.fade }
+    }
+
     @Published public var state: BuddyState = .idle
     @Published public var labelText: String = ""
     @Published public private(set) var pose = Pose()
@@ -97,6 +138,10 @@ public final class BuddyModel: ObservableObject {
     public var followPointer = true
     /// Global frame of the visible pill (for click routing), set by the view.
     public var pillRect: CGRect?
+    @Published public private(set) var request: Request?
+    /// Float the request at the top of the screen (Settings > General).
+    @Published public var showsRequest = true
+
     public var onStop: (() -> Void)?
     public var onConfirm: ((String, Bool) -> Void)?
 
@@ -140,8 +185,70 @@ public final class BuddyModel: ObservableObject {
 
     public func showError(_ text: String) { set(state: .error, text: String(text.prefix(40))) }
 
-    public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
-    public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }
+    /// What Freefall says goes under the request while one shows, else into the bubble.
+    public func say(_ text: String, at t: Double = BuddyModel.now) {
+        if showsRequest, var r = request, !r.gone(at: t) {
+            r.reply = String(text.prefix(300))
+            r.touched = t
+            request = r
+            return
+        }
+        bubble = Bubble(text: text, style: .say, start: t)
+    }
+
+    /// What the user said in Live: the request at the top (updated in place
+    /// while it is still being heard), else the bubble.
+    public func transcript(_ text: String, final: Bool = true, at t: Double = BuddyModel.now) {
+        guard showsRequest else { bubble = Bubble(text: text, style: .transcript, start: t); return }
+        showRequest(text, heard: final, idleLimit: 30, at: t)
+    }
+
+    /// The user asked for something: float it at the top. A live utterance
+    /// still being heard is updated in place, so the banner does not jump.
+    public func showRequest(_ text: String, app: String? = nil, heard: Bool = true, idleLimit: Double = 90,
+                            at t: Double = BuddyModel.now, point: CGPoint = Displays.pointer) {
+        let words = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+        guard !words.isEmpty else { return }
+        if var r = request, r.ended == nil, r.text == words {  // the brain echoing what we already show
+            r.touched = t
+            r.heard = r.heard || heard
+            if let app { r.app = app }
+            request = r
+            return
+        }
+        if var r = request, !r.heard, r.ended == nil {
+            r.text = words
+            r.heard = heard
+            r.touched = t
+            if let app { r.app = app }
+            request = r
+            return
+        }
+        request = Request(text: words, app: app, heard: heard, start: t, touched: t, point: point, idleLimit: idleLimit)
+    }
+
+    /// The app the current request works in (known once the session picked it).
+    public func requestApp(_ name: String?) {
+        guard var r = request, r.ended == nil else { return }
+        r.app = name
+        request = r
+    }
+
+    /// Something happened about the request (a label, a step): keep it up.
+    public func touchRequest(at t: Double = BuddyModel.now) {
+        guard var r = request, r.ended == nil else { return }
+        r.touched = t
+        request = r
+    }
+
+    /// The request finished: it stays a moment with the outcome, then fades.
+    public func endRequest(_ outcome: Request.Outcome, at t: Double = BuddyModel.now) {
+        guard var r = request, r.ended == nil else { return }
+        r.outcome = outcome
+        r.ended = t
+        r.heard = true
+        request = r
+    }
 
     public func requestConfirm(id: String, summary: String, countdown: Double) {
         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: Self.now)
@@ -245,6 +352,7 @@ public final class BuddyModel: ObservableObject {
         }
         if let r = stateReset, t > r { stateReset = nil; set(state: .idle, text: "") }
         if let b = bubble, b.expired(at: t) { bubble = nil }
+        if let r = request, r.gone(at: t) { request = nil }
         if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // time-out means no
         if ink.contains(where: { $0.until < t }) { ink.removeAll { $0.until < t } }
         if let r = ripple, t - r.time > 0.6 { ripple = nil }

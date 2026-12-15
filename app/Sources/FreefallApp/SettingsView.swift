@@ -68,6 +68,15 @@ struct SettingsView: View {
                 LabeledContent("Input mode") {
                     ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).frame(width: 250)
                 }
+                Toggle(isOn: $state.pinApp) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Work only in the app I ask about")
+                        Text("In Background mode Freefall sees and moves only in the app you were using when you asked, or the app you name. Keep using everything else meanwhile. Turn off for tasks that go across apps.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
+                .disabled(state.mode != .background)
+                Toggle("Float my request at the top of the screen", isOn: $state.showRequest)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
                         Text("Speed")

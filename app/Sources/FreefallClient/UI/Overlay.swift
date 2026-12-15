@@ -46,6 +46,8 @@ struct OverlayRootView: View {
     /// Quartz origin of this screen (global points, top-left).
     let origin: CGPoint
     let size: CGSize
+    /// Menu bar (and notch) height of this screen: the request floats below it.
+    var top: CGFloat = 0
 
     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
 
@@ -75,6 +77,13 @@ struct OverlayRootView: View {
                     .opacity(max(0, 0.7 * (1 - k)))
                     .position(local(r.point))
                     .allowsHitTesting(false)
+            }
+            if model.showsRequest, let r = model.request,
+               CGRect(origin: origin, size: size).contains(r.point) {
+                RequestBanner(request: r, time: pose.time)
+                    .frame(width: size.width, alignment: .top)
+                    .padding(.top, top + 10)
+                    .id(r.id)
             }
             if model.shown && onThisScreen {
                 BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
@@ -203,7 +212,8 @@ public final class OverlayController {
             let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
             let p = OverlayPanel(screen: screen, displayID: id)
             let b = CGDisplayBounds(id)
-            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size))
+            let top = max(screen.frame.maxY - screen.visibleFrame.maxY, screen.safeAreaInsets.top)
+            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size, top: top))
             p.contentView = host
             p.orderFrontRegardless()
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: p.ignoresMouseEvents)

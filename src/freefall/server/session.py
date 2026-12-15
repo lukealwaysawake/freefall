@@ -289,7 +289,7 @@ class Session:
                 if d.get("scope") == "escape":
                     await self.live_stop()  # Esc twice ends the live session too
             case "live.start":
-                await self.live_start(d.get("provider"))
+                await self.live_start(d.get("provider"), client_voice=d.get("voice") == "client")
             case "live.stop":
                 await self.live_stop()
             case "ax.result":
@@ -437,7 +437,7 @@ class Session:
         await self.label("Listening")
 
     # ------------------------------------------------------------- live mode
-    async def live_start(self, provider=None):
+    async def live_start(self, provider=None, client_voice=False):
         from ..live import LiveAgent, ProviderGrounder, Resolver, live_missing_key, make_backend
 
         if self.live is not None or self.guard_tripped():
@@ -462,6 +462,11 @@ class Session:
         decider = get_decider(cfg.decider, cfg)
         resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider)
         agent = LiveAgent(self, backend, resolver, decider)
+        # A text-input backend has no voice of its own: the app can speak its
+        # replies itself (`say` on live.transcript), much sooner than `say` here.
+        agent.client_voice = bool(client_voice and getattr(backend, "takes_text", False))
+        if agent.client_voice:
+            backend.speak = False
         try:
             await agent.start()
         except Exception:
@@ -471,7 +476,7 @@ class Session:
         self.live = agent
         self.audio.clear()
         await self.emit("live.state", on=True, provider=backend.name, fps=backend.max_fps, audio_rate=24000,
-                        text_input=bool(getattr(backend, "takes_text", False)))
+                        text_input=bool(getattr(backend, "takes_text", False)), client_voice=agent.client_voice)
         await self.label("Listening")
 
     async def live_stop(self):

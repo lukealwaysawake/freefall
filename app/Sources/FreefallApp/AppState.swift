@@ -91,6 +91,11 @@ final class AppState: ObservableObject {
     }
     let launchLanguage: String
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
+    /// Background mode works in one app per request (the one in view or the
+    /// one named), so the user keeps the rest of the Mac meanwhile.
+    @Published var pinApp: Bool { didSet { defaults.set(pinApp, forKey: "pinApp") } }
+    /// Float the user's request at the top of the screen while it runs.
+    @Published var showRequest: Bool { didSet { defaults.set(showRequest, forKey: "showRequest"); overlay.model.showsRequest = showRequest } }
     @Published var letModelSeeFreefall: Bool { didSet { defaults.set(letModelSeeFreefall, forKey: "seeFreefall") } }
     @Published var onboarded: Bool { didSet { defaults.set(onboarded, forKey: "onboarded") } }
 
@@ -117,6 +122,19 @@ final class AppState: ObservableObject {
     let overlay = OverlayController()
     let brain = BrainProcess()
     var pendingText: [String] = []
+    /// Live utterances waiting for a session that moved to another app.
+    var pendingLive: [String] = []
+    /// The app the open session works in (nil: the whole screen).
+    var target: TargetPick.App?
+    /// The last app in front that is not Freefall (the popover takes the front).
+    var lastApp: TargetPick.App?
+    var appWatch: NSObjectProtocol?
+    /// The task started by the request on the banner: only its end ends the banner.
+    var bannerTask: String?
+    var bannerWaiting = false
+    /// Brain task id -> history record id for the open session. Each session
+    /// numbers its tasks from 1, so a new session's task 1 is a new record.
+    var records: [String: String] = [:]
     var forcedMode: InputMode?
     var session: ClientSession?
     let mic = MicStreamer()
@@ -143,12 +161,62 @@ final class AppState: ObservableObject {
         language = lang
         launchLanguage = lang
         speed = d.object(forKey: "speed") as? Double ?? 0.5
+        pinApp = d.object(forKey: "pinApp") as? Bool ?? true
+        showRequest = d.object(forKey: "showRequest") as? Bool ?? true
         letModelSeeFreefall = d.bool(forKey: "seeFreefall")
         onboarded = d.bool(forKey: "onboarded")
         // Anthropic users get Claude Live until they pick another one: it needs no other key.
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider") ?? (d.string(forKey: "provider") == "Anthropic" ? LiveProviders.claude : nil))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         tasks = HistoryStore.load()
+        let me = ProcessInfo.processInfo.processIdentifier
+        lastApp = Self.app(NSWorkspace.shared.frontmostApplication, own: me)
+        appWatch = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] n in
+            if let a = Self.app(n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, own: me) { self?.lastApp = a }
+        }
+    }
+
+    /// An app Freefall may work in: not Freefall, with a bundle id; a menu-bar
+    /// (accessory) app only when the request names it.
+    static func app(_ r: NSRunningApplication?, own: pid_t, accessory: Bool = false) -> TargetPick.App? {
+        guard let r, r.processIdentifier != own, let id = r.bundleIdentifier,
+              r.activationPolicy == .regular || (accessory && r.activationPolicy == .accessory) else { return nil }
+        return TargetPick.App(bundleID: id, name: r.localizedName ?? id)
+    }
+
+    // MARK: - Which app a request works in
+
+    /// Why Freefall cannot act right now: macOS drops its clicks and keys
+    /// without Accessibility (Dry run needs none).
+    var accessibilityMissing: String? {
+        guard effectiveMode != .dryRun, !AXIsProcessTrusted() else { return nil }
+        return String(localized: "Freefall needs Accessibility to work in apps. Turn it on in System Settings > Privacy & Security > Accessibility, then ask again.")
+    }
+
+    /// Background mode with pinning on: the app this request is about.
+    func pickTarget(for text: String) -> TargetPick.Pick? {
+        guard pinApp, effectiveMode == .background else { return nil }
+        let own = ProcessInfo.processInfo.processIdentifier
+        let running = NSWorkspace.shared.runningApplications.compactMap { Self.app($0, own: own, accessory: true) }
+        let front = Self.app(NSWorkspace.shared.frontmostApplication, own: own) ?? lastApp
+        return TargetPick.choose(text: text, running: running, front: front,
+                                 installed: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil })
+    }
+
+    /// Point the session at `pick`'s app. True when that needs a new session
+    /// (the caller queues what it wanted to send until it is up).
+    func moveTarget(to pick: TargetPick.Pick?) -> Bool {
+        guard pick?.app.bundleID != target?.bundleID else { return false }
+        if let p = pick, p.launch, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: p.app.bundleID) {
+            // Open it behind the current app: the user stays where they are.
+            let c = NSWorkspace.OpenConfiguration()
+            c.activates = false
+            NSWorkspace.shared.openApplication(at: url, configuration: c) { _, _ in }
+        }
+        target = pick?.app
+        return true
     }
 
     var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
@@ -226,7 +294,12 @@ final class AppState: ObservableObject {
     }
 
     func failPending(_ why: String) {
+        if !pendingText.isEmpty || !pendingLive.isEmpty {
+            overlay.model.say(why)
+            overlay.model.endRequest(.failed)
+        }
         pendingText.removeAll()
+        pendingLive.removeAll()
         if demo == .running {
             demo = .failed(why)
             forcedMode = nil  // the next session uses the mode the user picked
@@ -241,10 +314,13 @@ final class AppState: ObservableObject {
                                                    read: { BrainAuth.readToken(port: $0) })
         cfg.mode = effectiveMode
         cfg.driveConsent = driveConsent
+        // Background with a picked app: see and touch only that app.
+        cfg.targetApp = effectiveMode == .background ? target?.bundleID : nil
         cfg.capture.includeOwnWindows = letModelSeeFreefall
         overlay.setVisibleToCapture(letModelSeeFreefall)
         cfg.speakLive = true
         let s = ClientSession(config: cfg, overlay: overlay)
+        records.removeAll()
         s.events.connected = { [weak self, weak s] _ in
             guard let self, let s, self.session === s else { return }
             self.status = .connected
@@ -252,6 +328,7 @@ final class AppState: ObservableObject {
             self.pendingText.removeAll()
             queued.forEach { self.session?.sendText($0) }
             if self.live { s.startLive(provider: LiveProviders.forApp(self.liveProvider)) }  // a reconnect keeps Live on
+            else { self.pendingLive.removeAll() }
         }
         s.events.disconnected = { [weak self, weak s] why in
             // A session we closed on purpose (reconnect, demo) reports late; ignore it.
@@ -270,6 +347,15 @@ final class AppState: ObservableObject {
                 self.overlay.model.showError(why)
             }
             if !l.on && self.live { self.endLive(notify: false) }
+            if l.on {  // words heard while the session moved to another app
+                let q = self.pendingLive
+                self.pendingLive.removeAll()
+                q.forEach { s.sendLiveText($0) }
+            }
+        }
+        s.events.liveTranscript = { [weak self] t in
+            guard let self, t.role == "user" else { return }
+            self.overlay.model.requestApp(self.target?.name)
         }
         s.events.say = { [weak self] text in self?.demoSaid = text }
         s.events.label = { [weak self] l in
@@ -277,6 +363,7 @@ final class AppState: ObservableObject {
             // "Listening" from the brain means ready for input; only an open mic is listening.
             let b = BuddyState(label: l.label)
             self.label = b == .listening && !self.listening && !self.live ? .idle : b
+            self.overlay.model.touchRequest()
         }
         s.events.task = { [weak self] t in self?.taskUpdated(t) }
         s.events.commandDone = { [weak self] c, out in self?.commandDone(c, out) }
@@ -290,7 +377,20 @@ final class AppState: ObservableObject {
     func ask(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
-        if let session, status == .connected {
+        let pick = pickTarget(for: t)
+        overlay.model.showRequest(t, app: pick?.app.name)
+        if let why = accessibilityMissing {  // every click and key would be dropped
+            overlay.model.say(why)
+            overlay.model.endRequest(.failed)
+            draft = ""
+            return
+        }
+        bannerTask = nil
+        bannerWaiting = true
+        if moveTarget(to: pick) {
+            pendingText.append(t)  // sent once the session for that app is up
+            connect()
+        } else if let session, status == .connected {
             session.sendText(t)  // also resumes input after a stop
         } else {
             // Sent once the session is up (the brain may take a few seconds to start).
@@ -325,7 +425,7 @@ final class AppState: ObservableObject {
         guard demo == .running else { return }
         if demoTaskID == nil { demoTaskID = t.task_id }
         guard t.task_id == demoTaskID, t.state == "done" || t.state == "stopped" else { return }
-        let planned = tasks.first { $0.id == t.task_id }?.steps.count ?? 0
+        let planned = tasks.first { $0.id == records[t.task_id] }?.steps.count ?? 0
         demo = t.state == "done" ? .done(planned: planned, said: demoSaid)
             : .failed(t.notes?.last ?? String(localized: "The dry run stopped before it finished."))
         forcedMode = nil
@@ -334,7 +434,9 @@ final class AppState: ObservableObject {
 
     func stop() {
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
+        pendingLive.removeAll()
         session?.userStop()
+        overlay.model.endRequest(.stopped)
     }
 
     // MARK: - Live
@@ -351,7 +453,7 @@ final class AppState: ObservableObject {
         if LiveProviders.textInput(LiveProviders.forApp(liveProvider)) {
             // Claude: speech becomes text on this Mac; only the words go out.
             guard let listener = liveListener() else { return }
-            listener.onUtterance = { [weak self] t in self?.session?.sendLiveText(t) }
+            listener.onUtterance = { [weak self] t in self?.liveHeard(t) }
             mic.onBuffer = { b in listener.append(b) }
             mic.onChunk = nil
             heard = listener
@@ -370,10 +472,33 @@ final class AppState: ObservableObject {
         }
         heard?.start()
         live = true
+        liveError = accessibilityMissing  // it can still talk; acting needs the permission
         overlay.model.micOpen = true
         liveDetail = String(localized: "Starting")
-        if let session, status == .connected { session.startLive(provider: LiveProviders.forApp(liveProvider)) } else if status != .connecting { connect() }
+        if moveTarget(to: pickTarget(for: "")) {
+            connect()  // a session for the app in view; Live starts once it is up
+        } else if let session, status == .connected {
+            session.startLive(provider: LiveProviders.forApp(liveProvider))
+        } else if status != .connecting { connect() }
         overlay.model.set(state: .listening)
+    }
+
+    /// One utterance from Claude Live's listener. In background mode it works
+    /// in the app it names or the one in view: moving there needs a new
+    /// session, and the words wait for it.
+    func liveHeard(_ text: String) {
+        let pick = pickTarget(for: text)
+        if moveTarget(to: pick) {
+            overlay.model.showRequest(text, app: pick?.app.name, idleLimit: 30)
+            pendingLive.append(text)
+            connect()
+            return
+        }
+        if let s = session, status == .connected, s.live != nil {
+            s.sendLiveText(text)
+        } else {
+            pendingLive.append(text)  // the session is still coming up: sent once Live is on
+        }
     }
 
     /// The on-device listener Claude Live needs, or nil with the reason shown.
@@ -486,19 +611,39 @@ final class AppState: ObservableObject {
     // MARK: - Task bookkeeping
 
     func taskUpdated(_ t: TaskUpdated) {
-        if let i = tasks.firstIndex(where: { $0.id == t.task_id }) {
+        let isNew = records[t.task_id] == nil
+        let rid = records[t.task_id] ?? (tasks.contains { $0.id == t.task_id } ? "\(t.task_id)-\(UUID().uuidString.prefix(8))" : t.task_id)
+        records[t.task_id] = rid
+        if let i = tasks.firstIndex(where: { $0.id == rid }) {
             tasks[i].state = t.state
             tasks[i].title = t.title
             if let n = t.notes { tasks[i].notes = n }
             if t.state == "done" || t.state == "stopped" { tasks[i].ended = tasks[i].ended ?? Date() }
         } else {
-            tasks.insert(TaskRecord(id: t.task_id, title: t.title, state: t.state, started: Date(), mode: effectiveMode.rawValue, notes: t.notes ?? []), at: 0)
+            tasks.insert(TaskRecord(id: rid, title: t.title, state: t.state, started: Date(), mode: effectiveMode.rawValue, notes: t.notes ?? []), at: 0)
         }
         HistoryStore.save(tasks)
         demoProgress(t)
+        bannerProgress(t, new: isNew)
+    }
+
+    /// The first task that starts after a request is that request's: its end
+    /// ends the banner (an older task stopping does not).
+    func bannerProgress(_ t: TaskUpdated, new: Bool) {
+        if bannerWaiting, new {
+            bannerTask = t.task_id
+            bannerWaiting = false
+        }
+        guard t.task_id == bannerTask else { return }
+        switch t.state {
+        case "done": overlay.model.endRequest(.done)
+        case "stopped": overlay.model.endRequest(.stopped)
+        default: overlay.model.touchRequest()
+        }
     }
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
+        overlay.model.touchRequest()
         guard let i = tasks.firstIndex(where: { $0.state == "active" }) else { return }
         var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
         if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }

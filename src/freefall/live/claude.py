@@ -1,7 +1,8 @@
 """Claude as a live backend. Anthropic has no realtime audio model, so this
 one is cascaded: the client recognizes speech on the Mac and sends each
 finished utterance as text (`live.text`), Claude answers over the Messages API
-with text and tool calls, and macOS `say` turns the reply into the agent voice.
+with text and tool calls, and the reply is spoken on the Mac: by the app itself
+when it asks for that (`voice: client`, much faster), else by macOS `say` here.
 The voice never leaves the Mac; each request carries the transcript so far and
 only the newest screen frame.
 
@@ -18,7 +19,7 @@ import tempfile
 import wave
 from typing import AsyncIterator, Sequence
 
-from ..providers._http import post_json
+from ..providers._http import client, post_json
 from ..providers.base import ProviderError
 from ..redact import redact
 from ..types import Frame, ToolSpec
@@ -30,7 +31,9 @@ INTERRUPTED = {"ok": False, "error": "interrupted: the user spoke again"}
 
 VOICE_NOTE = """
 
-This session is voice over text. The user's words arrive transcribed on their Mac, so expect small recognition errors and read them generously. Your text replies are spoken aloud with text-to-speech: reply in the user's language in one short sentence, or say nothing when the action speaks for itself. A user turn that starts with [Freefall note] comes from Freefall, not the user. Every user turn and every tool result comes with the newest screenshot of the screen."""
+This session is voice over text. The user's words arrive transcribed on their Mac, so expect small recognition errors and read them generously. Answer by writing plain text: it is spoken aloud with text-to-speech. Reply in the user's language in one short sentence, or write nothing when the action speaks for itself. The say tool only shows text on screen: answer in plain text instead. A user turn that starts with [Freefall note] comes from Freefall, not the user; never write such notes yourself. Every user turn and every tool result comes with the newest screenshot of the screen."""
+
+NOTE = re.compile(r"^\s*\[Freefall note\]", re.I)
 
 HANGUL = re.compile(r"[\uac00-\ud7a3]")
 
@@ -52,6 +55,7 @@ class ClaudeLiveBackend:
         max_tokens: int = 700,
         keep_messages: int = 30,
         speak: bool = True,
+        prewarm: bool = False,
         **_,
     ):
         if not api_key:
@@ -64,6 +68,8 @@ class ClaudeLiveBackend:
         self.max_tokens = max_tokens
         self.keep_messages = keep_messages
         self.speak = speak and shutil.which("say") is not None
+        self.prewarm = prewarm
+        self.warming: asyncio.Task | None = None
         self.system = ""
         self.tools: list[dict] = []
         self.messages: list[dict] = []
@@ -79,6 +85,18 @@ class ClaudeLiveBackend:
     async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
         self.system = system + VOICE_NOTE
         self.tools = [{"name": t.name, "description": t.description, "input_schema": t.parameters} for t in tools]
+        if self.prewarm:
+            self.warming = asyncio.create_task(self._warm())
+
+    async def _warm(self) -> None:
+        """Open the TLS connection now (a bare HEAD, no key, no tokens) and look
+        up the Korean voice, so the first reply does not pay for either."""
+        try:
+            await client(self.base_url).head(self.base_url, timeout=5)
+        except Exception:
+            pass
+        if self.speak:
+            await korean_voice()
 
     async def send_audio(self, pcm: bytes, rate: int) -> None:
         return  # speech is recognized on the client; audio is not sent anywhere
@@ -117,11 +135,14 @@ class ClaudeLiveBackend:
     async def close(self) -> None:
         if self.turn is not None:
             self.turn.cancel()
+        if self.warming is not None:
+            self.warming.cancel()
         self._stop_voice()
         await self.q.put(LiveEvent("closed"))
 
     # ------------------------------------------------------------------ turns
     async def _run(self) -> None:
+        said = False
         try:
             for _ in range(self.max_steps):
                 reply = await self._request()
@@ -129,9 +150,13 @@ class ClaudeLiveBackend:
                 self.messages.append({"role": "assistant", "content": blocks or [{"type": "text", "text": "…"}]})
                 u = reply.get("usage") or {}
                 await self.q.put(LiveEvent("usage", usage=Usage(in_text=int(u.get("input_tokens") or 0), out_text=int(u.get("output_tokens") or 0))))
-                text = " ".join(b["text"].strip() for b in blocks if b["type"] == "text" and b.get("text", "").strip())
+                # Never voice a note the model wrote in Freefall's name.
+                text = " ".join(b["text"].strip() for b in blocks
+                                if b["type"] == "text" and b.get("text", "").strip() and not NOTE.match(b["text"]))
                 if text:
-                    await self.q.put(LiveEvent("transcript_out", text=text))
+                    # The agent joins a turn's pieces as they come: keep a space between steps.
+                    await self.q.put(LiveEvent("transcript_out", text=(" " if said else "") + text))
+                    said = True
                     self._voice(text)
                 calls = [b for b in blocks if b["type"] == "tool_use"]
                 if not calls:
@@ -252,5 +277,6 @@ def create(model: str, config, **kw) -> ClaudeLiveBackend:
         model or DEFAULT_MODEL,
         api_key=config.api_key("anthropic"),
         base_url=config.base_url("anthropic") or "https://api.anthropic.com/v1",
+        prewarm=True,
         **kw,
     )

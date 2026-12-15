@@ -83,6 +83,8 @@ public final class ClientSession {
     let axWork = DispatchQueue(label: "freefall.ax")
     public private(set) var live: LiveState?
     lazy var voice = VoicePlayer()
+    /// The agent's voice for a text live model (live.state client_voice).
+    lazy var speaker = Speaker(player: voice)
     var lastState: ClientState?
     var stateTimer: Timer?
 
@@ -98,6 +100,7 @@ public final class ClientSession {
     // MARK: - Lifecycle
 
     public func start() {
+        KeyboardLayout.shared.prime()  // key codes for typing off the main thread
         connection.onOpen = { [weak self] in self?.opened() }
         connection.onEvent = { [weak self] in self?.handle($0) }
         connection.onMedia = { [weak self] m in
@@ -214,6 +217,10 @@ public final class ClientSession {
                 await MainActor.run {
                     self.capturing = false
                     self.events.log("capture failed: \(error.localizedDescription)")
+                    if self.config.targetApp != nil, (error as NSError).code == 2 {  // the app has no window on screen
+                        self.overlay?.model.say(String(localized: "Can't see that app's window. Bring it onto this screen and ask again."))
+                        self.overlay?.model.endRequest(.failed)
+                    }
                 }
             }
         }
@@ -285,7 +292,8 @@ public final class ClientSession {
     public func startLive(provider: String? = nil) {
         stopped = false
         tap?.resetKillSwitch()
-        send(EventType.liveStart, LiveStart(provider: provider))
+        // An app that plays audio speaks a text model's replies itself (much sooner).
+        send(EventType.liveStart, LiveStart(provider: provider, voice: config.speakLive ? "client" : nil))
     }
 
     /// One utterance recognized on this Mac, for a text-input live model.
@@ -293,6 +301,7 @@ public final class ClientSession {
 
     public func stopLive() {
         send(EventType.liveStop, [String: String]())
+        speaker.stop()
         voice.flush()
     }
 
@@ -455,6 +464,8 @@ public final class ClientSession {
         case EventType.say:
             if let s = try? env.payload(SayEvent.self) {
                 overlay?.model.say(s.text)
+                // A text live model that shows instead of answering is still heard.
+                if live?.client_voice == true, config.speakLive, !stopped { speaker.speak(s.text) }
                 events.say(s.text)
             }
         case EventType.taskUpdated:
@@ -467,19 +478,22 @@ public final class ClientSession {
         case EventType.liveState:
             if let l = try? env.payload(LiveState.self) {
                 live = l.on ? l : nil
-                if !l.on { voice.flush() }
+                if !l.on { speaker.stop(); voice.flush() }
+                if l.on, l.client_voice == true, config.speakLive { speaker.warm() }
                 overlay?.model.set(state: l.on ? .listening : .idle)
                 if let e = l.error { overlay?.model.showError(e) }
                 events.liveState(l)
             }
         case EventType.liveTranscript:
             if let t = try? env.payload(LiveTranscript.self) {
-                if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
+                if t.role == "user" { overlay?.model.transcript(t.text, final: t.final ?? true) } else { overlay?.model.say(t.text) }
+                if let words = t.say, t.role == "agent", live?.client_voice == true, config.speakLive, !stopped { speaker.speak(words) }
+                if t.role == "agent", t.final == true { overlay?.model.endRequest(.done) }
                 events.liveTranscript(t)
             }
         case EventType.liveActivity:
             if let a = try? env.payload(LiveActivity.self) {
-                if a.interrupted == true { voice.flush() }
+                if a.interrupted == true { speaker.stop(); voice.flush() }
                 if a.who == "user", a.active, !busy { overlay?.model.set(state: .listening) }
                 events.liveActivity(a)
             }
@@ -639,6 +653,7 @@ public final class ClientSession {
             halt(nack: .escape)
             stopped = true
             overlay?.model.set(state: .paused, text: String(localized: "Stopped"))
+            overlay?.model.endRequest(.stopped)
         }
     }
 
@@ -651,7 +666,7 @@ public final class ClientSession {
     func halt(nack scope: NackScope?) {
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
-        if scope == .escape { voice.flush() }
+        if scope == .escape { speaker.stop(); voice.flush() }
         inFlight = nil
         busy = false
         generation = UUID()

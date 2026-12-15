@@ -83,7 +83,7 @@ def test_a_turn_speaks_calls_tools_and_sends_results_with_the_newest_frame(monke
     assert kinds.count("tool_call") == 1 and kinds[-1] == "turn_complete"
     call = next(e for e in events if e.kind == "tool_call")
     assert call.call_id == "tu1" and call.name == "act" and call.args == {"lines": ['click @"search field"']}
-    assert [e.text for e in events if e.kind == "transcript_out"] == ["찾아볼게요", "됐어요"]
+    assert [e.text for e in events if e.kind == "transcript_out"] == ["찾아볼게요", " 됐어요"]  # spaced: the agent joins them
     assert any(e.kind == "audio_out" for e in events) and spoken[0] == "찾아볼게요"
     url, headers, p1 = sent[0]
     assert url == "https://api.anthropic.com/v1/messages" and headers["x-api-key"] == "sk-test"
@@ -188,6 +188,13 @@ def test_say_gets_the_text_on_stdin_never_as_an_argument(monkeypatch):
     assert len(pcm) == 2400 * 2  # 0.1 s resampled to 24 kHz
 
 
+async def no_warm(self):
+    warmed.append(self.base_url)  # no network in tests
+
+
+warmed = []
+
+
 def test_live_text_reaches_the_model_through_the_session(monkeypatch):
     """Session + LiveAgent + Claude backend: the recognized words go in, the
     model's act call runs against the fixture, and the result goes back."""
@@ -197,6 +204,7 @@ def test_live_text_reaches_the_model_through_the_session(monkeypatch):
     )
     monkeypatch.setattr(claude_mod, "post_json", post)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-x")
+    monkeypatch.setattr(ClaudeLiveBackend, "_warm", no_warm)
 
     async def run():
         s, _ = local_session()
@@ -254,3 +262,111 @@ def test_tool_calls_run_one_after_another(monkeypatch):
     assert early == [] and [c.name for c in calls] == ["act", "check"]
     results = sent[1][2]["messages"][-1]["content"]
     assert [r["tool_use_id"] for r in results if r["type"] == "tool_result"] == ["a", "c"]
+
+
+class Wire:
+    """A websocket stand-in that keeps what the session sends."""
+
+    def __init__(self):
+        self.out = []
+
+    async def send(self, raw):
+        self.out.append(json.loads(raw))
+
+
+def test_client_voice_sends_the_words_to_speak_and_keeps_say_quiet(monkeypatch):
+    post, sent = replies(reply(text("찾아볼게요"), tool("tu1", "say", text="hi")), reply(text("됐어요")))
+    monkeypatch.setattr(claude_mod, "post_json", post)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-x")
+    monkeypatch.setattr(ClaudeLiveBackend, "_warm", no_warm)
+    spoken = []
+
+    async def synth(t, rate=24000):
+        spoken.append(t)
+        return b"\1\0" * 4800
+
+    monkeypatch.setattr(claude_mod, "synthesize", synth)
+
+    async def run(voice):
+        s, _ = local_session()
+        s.ws = Wire()
+        await s.receive(json.dumps({"type": "live.start", "data": {"provider": "claude:claude-haiku-5-5", **voice}}))
+        speak = s.live.backend.speak
+        await s.receive(json.dumps({"type": "live.text", "data": {"text": "찾아 줘"}}))
+        for _ in range(100):
+            if any(e["type"] == "live.transcript" and e["data"].get("final") and e["data"]["role"] == "agent" for e in s.ws.out):
+                break
+            await asyncio.sleep(0.02)
+        await s.live_stop()
+        return speak, s.ws.out
+
+    sent.clear()
+    speak, out = asyncio.run(run({"voice": "client"}))
+    state = next(e["data"] for e in out if e["type"] == "live.state" and e["data"]["on"])
+    agent = [e["data"] for e in out if e["type"] == "live.transcript" and e["data"]["role"] == "agent"]
+    assert speak is False and state["client_voice"] is True and spoken == []
+    assert [a.get("say") for a in agent if not a["final"]] == ["찾아볼게요", "됐어요"]
+    assert agent[-1]["final"] and agent[-1]["text"] == "찾아볼게요 됐어요" and "say" not in agent[-1]
+
+    # Without the request (an older app) the brain speaks, and no `say` goes out.
+    post2, _ = replies(reply(text("네")))
+    monkeypatch.setattr(claude_mod, "post_json", post2)
+    speak, out = asyncio.run(run({}))
+    state = next(e["data"] for e in out if e["type"] == "live.state" and e["data"]["on"])
+    assert state["client_voice"] is False
+    assert all("say" not in e["data"] for e in out if e["type"] == "live.transcript")
+
+
+def test_connect_prewarms_without_the_key_and_connections_stay_open(monkeypatch):
+    heads, voices = [], []
+
+    class FakeClient:
+        async def head(self, url, timeout=None):
+            heads.append(url)
+
+    async def voice():
+        voices.append(1)
+        return "Yuna"
+
+    monkeypatch.setattr(claude_mod, "client", lambda base_url="": FakeClient())
+    monkeypatch.setattr(claude_mod, "korean_voice", voice)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret-x")
+
+    async def run(b):
+        await b.connect("S", TOOLS)
+        if b.warming:
+            await b.warming
+        await b.close()
+
+    b = make_backend("claude:claude-haiku-5-5", Config())
+    b.speak = True
+    asyncio.run(run(b))
+    assert b.prewarm and heads == ["https://api.anthropic.com/v1"] and voices == [1]
+    heads.clear()
+    asyncio.run(run(ClaudeLiveBackend("m", api_key="k", base_url="https://x/v1", speak=False)))
+    assert heads == []  # only backends made by create() warm up (tests build their own)
+
+    from freefall.providers import _http
+
+    made = []
+    monkeypatch.setattr(_http.httpx, "AsyncClient", lambda **kw: made.append(kw) or FakeClient())
+    monkeypatch.setattr(_http, "_clients", {})
+    _http.client("https://keepalive.test/v1")
+    assert made[0]["limits"].keepalive_expiry == 60
+
+
+def test_a_note_the_model_writes_in_freefalls_name_is_not_voiced(monkeypatch):
+    post, sent = replies(reply(text("[Freefall note] The user greeted me."), text("네, 들려요")))
+    monkeypatch.setattr(claude_mod, "post_json", post)
+
+    async def run():
+        b = ClaudeLiveBackend("m", api_key="k", base_url="https://x/v1", speak=False)
+        await b.connect("S", TOOLS)
+        await b.send_text("들려?")
+        evs = await drain(b)
+        await b.close()
+        return b, evs
+
+    b, evs = asyncio.run(run())
+    assert [e.text for e in evs if e.kind == "transcript_out"] == ["네, 들려요"]
+    assert "answer in plain text instead" in b.system and "never write such notes" in b.system

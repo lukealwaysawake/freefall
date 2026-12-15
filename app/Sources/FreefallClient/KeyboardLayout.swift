@@ -11,14 +11,34 @@ public final class KeyboardLayout {
     private var cache: [String: UInt16] = [:]
     private var layoutID = ""
     private let lock = NSLock()
+    private var observer: NSObjectProtocol?
 
     /// Key code that types `char` (lowercase, no modifiers) on the current
-    /// layout, or nil when no single key does.
+    /// layout, or nil when no single key does. Off the main thread this reads
+    /// the table `prime()` made (sessions prime it when they start).
     public func keyCode(for char: String) -> UInt16? {
+        if Thread.isMainThread { prime() }
+        lock.lock()
+        defer { lock.unlock() }
+        return cache[char.lowercased()]
+    }
+
+    /// Read the current layout and follow layout changes. Text Input Sources
+    /// only work on the main thread (macOS 27 traps elsewhere: Freefall
+    /// crashed typing in Background mode), so off it this is queued there.
+    public func prime() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.prime() }
+            return
+        }
+        if observer == nil {
+            observer = DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main
+            ) { [weak self] _ in self?.prime() }
+        }
         lock.lock()
         defer { lock.unlock() }
         refreshIfNeeded()
-        return cache[char.lowercased()]
     }
 
     /// Resolve a grammar key name: character keys go through the layout,
@@ -28,7 +48,9 @@ public final class KeyboardLayout {
         return Keys.codes[key]
     }
 
+    /// Main thread only, under `lock`.
     private func refreshIfNeeded() {
+        dispatchPrecondition(condition: .onQueue(.main))
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else {
             cache.removeAll()
             return
@@ -38,7 +60,14 @@ public final class KeyboardLayout {
         } ?? ""
         if id == layoutID, !cache.isEmpty { return }
         layoutID = id
-        cache = Self.table(for: source)
+        var table = Self.table(for: source)
+        // Korean 2-Set (and other non-Roman layouts) type jamo on every letter
+        // key: letters for shortcuts (cmd+a) come from the ASCII-capable layout,
+        // as they do for macOS key equivalents.
+        if let ascii = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() {
+            for (k, v) in Self.table(for: ascii) where table[k] == nil { table[k] = v }
+        }
+        cache = table
     }
 
     static func table(for source: TISInputSource) -> [String: UInt16] {
@@ -63,9 +92,9 @@ public final class KeyboardLayout {
     }
 
     public var currentLayoutID: String {
+        if Thread.isMainThread { prime() }
         lock.lock()
         defer { lock.unlock() }
-        refreshIfNeeded()
         return layoutID
     }
 }

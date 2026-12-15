@@ -167,7 +167,11 @@ public enum LiveProviders {
 
 public struct LiveStart: Codable, Equatable, Sendable {
     public var provider: String?
-    public init(provider: String? = nil) { self.provider = provider }
+    /// "client": this app speaks a text model's replies itself (on-device
+    /// voice, much sooner than the brain's `say`). Models with their own
+    /// voice ignore it.
+    public var voice: String?
+    public init(provider: String? = nil, voice: String? = nil) { self.provider = provider; self.voice = voice }
 }
 
 public struct LiveState: Codable, Equatable, Sendable {
@@ -177,12 +181,16 @@ public struct LiveState: Codable, Equatable, Sendable {
     public var error: String?
     /// Env var name of the key the live provider lacks (never a value).
     public var missing_key: String?
+    /// The brain sends no voice: the client speaks `LiveTranscript.say`.
+    public var client_voice: Bool?
 }
 
 public struct LiveTranscript: Codable, Equatable, Sendable {
     public var role: String  // user | agent
     public var text: String
     public var final: Bool?
+    /// With client voice: the new words to speak now (`text` is the turn so far).
+    public var say: String?
 }
 
 public struct LiveActivity: Codable, Equatable, Sendable {

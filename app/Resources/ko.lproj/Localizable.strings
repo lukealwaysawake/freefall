@@ -211,3 +211,17 @@
 "Claude has no realtime voice, so Freefall recognizes your speech on this Mac and reads Claude's replies aloud with a macOS voice. Only the words and screenshots go to Anthropic. Uses your Anthropic key." = "Claude에는 실시간 음성이 없어서, Freefall이 이 Mac에서 말을 글자로 바꾸고 Claude의 답을 macOS 음성으로 읽어 줘요. Anthropic에는 글자와 화면 캡처만 가요. Anthropic 키를 그대로 써요.";
 "Live streams your voice and screen to this provider while it is on." = "라이브를 켜 두는 동안 목소리와 화면이 이 제공자에게 계속 전송돼요.";
 "This Mac has no on-device speech model for this language. Pick another in Settings > Voice." = "이 Mac에는 이 언어의 기기 내 음성 인식이 없어요. 설정 > 음성에서 다른 언어를 골라 주세요.";
+
+/* Request banner, app pinning */
+"Working in %@" = "%@에서 작업 중";
+"Didn't finish" = "끝내지 못했어요";
+"Freefall request: %@" = "Freefall 요청: %@";
+"Can't see that app's window. Bring it onto this screen and ask again." = "그 앱 창이 안 보여요. 이 화면에 창을 띄우고 다시 말해 주세요.";
+"Work only in the app I ask about" = "요청한 앱에서만 작업하기";
+"In Background mode Freefall sees and moves only in the app you were using when you asked, or the app you name. Keep using everything else meanwhile. Turn off for tasks that go across apps." = "백그라운드 모드에서는 요청할 때 쓰던 앱이나 말한 앱만 보고 움직여요. 그동안 다른 앱은 마음껏 쓰셔도 돼요. 여러 앱을 오가는 일은 꺼 두세요.";
+"Float my request at the top of the screen" = "요청한 말을 화면 위에 띄우기";
+"Search Safari for Jev and open the first result" = "사파리에서 Jev 검색하고 첫 결과 열어 줘";
+"What's on this page?" = "이 페이지에 뭐가 있어?";
+"A search page with three results about Jev." = "Jev 검색 결과가 세 개 있는 페이지예요.";
+"Write the meeting notes in Notes" = "메모 앱에 회의 내용 정리해 줘";
+"Freefall needs Accessibility to work in apps. Turn it on in System Settings > Privacy & Security > Accessibility, then ask again." = "앱을 조작하려면 손쉬운 사용 권한이 필요해요. 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 Freefall을 켠 뒤 다시 말해 주세요.";

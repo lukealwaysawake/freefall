@@ -172,6 +172,7 @@ class LiveAgent:
         self.last_act_t: float | None = None
         self.agent_text = ""
         self.user_text = ""
+        self.client_voice = False  # the app speaks text replies itself (live.start voice=client)
         self.closed = False
 
     # ---------------------------------------------------------------- lifecycle
@@ -301,7 +302,9 @@ class LiveAgent:
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
         elif ev.kind == "transcript_out":
             self.agent_text += ev.text
-            await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)
+            # With client voice the app speaks each new piece itself.
+            say = {"say": ev.text.strip()[:600]} if self.client_voice and ev.text.strip() else {}
+            await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False, **say)
         elif ev.kind == "audio_out":
             await s.emit_media(3, ev.audio)
         elif ev.kind == "activity":

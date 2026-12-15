@@ -308,3 +308,102 @@ public struct SpeechBubble: View {
         .accessibilityHidden(true)
     }
 }
+
+
+/// The user's request, floating at the top of the screen while Freefall works
+/// on it. Slides down and fades in, settles, then fades up and out a moment
+/// after the task ends. Drawn from `time` so it moves with the overlay clock.
+public struct RequestBanner: View {
+    public let request: BuddyModel.Request
+    public let time: Double
+
+    public init(request: BuddyModel.Request, time: Double) {
+        self.request = request
+        self.time = time
+    }
+
+    /// 0 -> 1 entrance (0.42 s, eased with a little overshoot), 1 -> 0 exit.
+    var appear: Double {
+        let k = min(1, max(0, (time - request.start) / 0.42))
+        let c = 1.35  // easeOutBack
+        return 1 + (c + 1) * pow(k - 1, 3) + c * pow(k - 1, 2)
+    }
+    var exit: Double { min(1, max(0, (time - request.fadeStart) / BuddyModel.Request.fade)) }
+
+    var secondary: String? {
+        if let r = request.reply, !r.isEmpty { return r }
+        switch request.outcome {
+        case .working: return request.app.map { String(localized: "Working in \($0)") }
+        case .done: return String(localized: "Done")
+        case .failed: return String(localized: "Didn't finish")
+        case .stopped: return String(localized: "Stopped")
+        }
+    }
+
+    public var body: some View {
+        let reduce = Theme.Motion.reduce
+        let a = appear
+        HStack(alignment: .top, spacing: 10) {
+            glyph.frame(width: 18, height: 18).padding(.top, 1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(request.text)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.Palette.ink.opacity(request.heard ? 1 : 0.6))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let line = secondary {
+                    Text(line)
+                        .font(Theme.Typography.callout)
+                        .foregroundStyle(Theme.Palette.ink2)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
+                }
+            }
+            .animation(Theme.Motion.soft, value: secondary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+        .frame(minWidth: 220, maxWidth: 560, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
+        .overlay(alignment: .bottom) { shimmer }
+        .floatingSurface(RoundedRectangle(cornerRadius: 16, style: .continuous), material: .ultraThinMaterial)
+        .opacity(min(1, max(0, a)) * (1 - exit))
+        .scaleEffect(reduce ? 1 : 0.96 + 0.04 * a, anchor: .top)
+        .offset(y: reduce ? 0 : -18 * (1 - a) - 10 * exit)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("Freefall request: \(request.text)"))
+    }
+
+    @ViewBuilder var glyph: some View {
+        switch request.outcome {
+        case .working:
+            ZStack {
+                Circle().fill(Theme.Palette.canopySoft)
+                    .scaleEffect(Theme.Motion.reduce ? 1 : 0.75 + 0.25 * (0.5 + 0.5 * sin(2 * .pi * time / 1.4)))
+                Circle().fill(Theme.Gradient.body(for: .working)).frame(width: 8, height: 8)
+            }
+        case .done:
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(Theme.Palette.landed)
+        case .failed:
+            Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(Theme.Palette.cutaway)
+        case .stopped:
+            Image(systemName: "pause.circle.fill").font(.system(size: 16)).foregroundStyle(Theme.Palette.hold)
+        }
+    }
+
+    /// A soft light running along the bottom edge while it works.
+    @ViewBuilder var shimmer: some View {
+        if request.outcome == .working && request.heard && !Theme.Motion.reduce {
+            let phase = time.truncatingRemainder(dividingBy: 1.6) / 1.6
+            LinearGradient(stops: [.init(color: .clear, location: max(0, phase - 0.2)),
+                                   .init(color: Theme.Palette.canopy.opacity(0.85), location: phase),
+                                   .init(color: .clear, location: min(1, phase + 0.2))],
+                           startPoint: .leading, endPoint: .trailing)
+                .frame(height: 2)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 1)
+        }
+    }
+}

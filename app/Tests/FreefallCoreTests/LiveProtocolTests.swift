@@ -13,6 +13,15 @@ import Testing
         let t = try envelope(#"{"type":"live.transcript","id":"e2","ts":1,"data":{"role":"user","text":"search for Jev","final":false}}"#)
         #expect(try t.payload(LiveTranscript.self) == LiveTranscript(role: "user", text: "search for Jev", final: false))
 
+        // Client voice: the brain says so, and each agent piece carries the words to speak.
+        let cv = try envelope(#"{"type":"live.state","id":"e5","ts":1,"data":{"on":true,"provider":"claude:claude-haiku-5-5","client_voice":true}}"#)
+        #expect(try cv.payload(LiveState.self).client_voice == true)
+        let say = try envelope(#"{"type":"live.transcript","id":"e6","ts":1,"data":{"role":"agent","text":"찾아볼게요 됐어요","final":false,"say":"됐어요"}}"#)
+        #expect(try say.payload(LiveTranscript.self).say == "됐어요")
+        let start = try JSONValue.from(LiveStart(provider: "claude:x", voice: "client"))
+        #expect(try Envelope(type: EventType.liveStart, ts: 1, data: start).encoded().contains(#""voice":"client""#))
+        #expect(try !Envelope(type: EventType.liveStart, ts: 1, data: JSONValue.from(LiveStart())).encoded().contains("voice"))
+
         let a = try envelope(#"{"type":"live.activity","id":"e3","ts":1,"data":{"who":"agent","active":false,"interrupted":true}}"#)
         #expect(try a.payload(LiveActivity.self).interrupted == true)
 

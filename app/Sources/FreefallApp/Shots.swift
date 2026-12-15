@@ -27,6 +27,27 @@ enum Shots {
             w.isOpaque = false
             w.backgroundColor = .clear
             w.contentView = host
+        case "request":
+            // The request banner in its three looks, over a desktop-like backdrop.
+            func r(_ text: String, app: String? = nil, reply: String? = nil, outcome: BuddyModel.Request.Outcome = .working) -> BuddyModel.Request {
+                var q = BuddyModel.Request(text: text, app: app, start: 0, touched: 0, point: .zero, idleLimit: 600)
+                q.reply = reply
+                q.outcome = outcome
+                if outcome != .working { q.ended = 1 }
+                return q
+            }
+            let host = NSHostingView(rootView: VStack(spacing: 18) {
+                RequestBanner(request: r(String(localized: "Search Safari for Jev and open the first result"), app: "Safari"), time: 1.2)
+                RequestBanner(request: r(String(localized: "What's on this page?"), reply: String(localized: "A search page with three results about Jev.")), time: 1.2)
+                RequestBanner(request: r(String(localized: "Write the meeting notes in Notes"), app: "Notes", outcome: .done), time: 1.2)
+            }
+            .padding(28)
+            .frame(width: 640)
+            .background(LinearGradient(colors: [Color(red: 0.17, green: 0.23, blue: 0.40), Color(red: 0.42, green: 0.31, blue: 0.44)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)))
+            let size = host.fittingSize
+            w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            w.contentView = host
         case "onboarding-sayhi":
             w = AppWindows.make("onboarding", state: state)
             w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, page: .sayHi, replied: true))

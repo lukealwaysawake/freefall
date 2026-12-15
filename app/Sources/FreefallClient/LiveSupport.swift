@@ -115,13 +115,20 @@ public final class VoicePlayer {
     public func play(_ pcm: Data) {
         let n = pcm.count / 2
         guard n > 0, let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n)) else { return }
-        Self.extend(by: Double(n) / 24_000 + (Self.speaking ? 0 : 0.4))
         buf.frameLength = AVAudioFrameCount(n)
         var samples = [Int16](repeating: 0, count: n)
         _ = samples.withUnsafeMutableBytes { pcm.copyBytes(to: $0) }
         let dst = buf.floatChannelData![0]
         for i in 0..<n { dst[i] = Float(Int16(littleEndian: samples[i])) / 32768 }
-        onLevel?(AudioLevel.level(samples))
+        play(buffer: buf)
+    }
+
+    /// A buffer already in `format` (24 kHz mono float).
+    public func play(buffer buf: AVAudioPCMBuffer) {
+        let n = Int(buf.frameLength)
+        guard n > 0, buf.format == format, let src = buf.floatChannelData?[0] else { return }
+        Self.extend(by: Double(n) / 24_000 + (Self.speaking ? 0 : 0.4))
+        onLevel?(AudioLevel.level(stride(from: 0, to: n, by: 4).map { Int16(max(-1, min(1, src[$0])) * 32767) }))
         if !started {
             engine.attach(node)
             engine.connect(node, to: engine.mainMixerNode, format: format)
@@ -145,5 +152,74 @@ public final class VoicePlayer {
         node.stop()
         engine.stop()
         started = false
+    }
+}
+
+
+/// The agent's voice made on this Mac (AVSpeechSynthesizer, the system's
+/// own voices), for a live model that answers in text. About 20-80 ms to the
+/// first sound once warm, against ~1 s for a `say` process per reply. Audio
+/// goes through `VoicePlayer`, so the echo gate and barge-in work as before.
+public final class Speaker {
+    let synth = AVSpeechSynthesizer()
+    let player: VoicePlayer
+    var converters: [String: AVAudioConverter] = [:]
+    /// Bumped by stop(): buffers of an utterance cut off are dropped.
+    var generation = 0
+
+    public init(player: VoicePlayer) { self.player = player }
+
+    /// Voice for `text`: Korean when it has Hangul, else the system language.
+    public static func language(for text: String) -> String? {
+        text.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) } ? "ko-KR" : nil
+    }
+
+    public func speak(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        write(String(t.prefix(600)), language: Self.language(for: t), keep: true)
+    }
+
+    /// Load the voices before the first reply (the first utterance costs ~0.6 s).
+    public func warm() {
+        write("가", language: "ko-KR", keep: false)
+    }
+
+    public func stop() {
+        generation += 1
+        synth.stopSpeaking(at: .immediate)
+    }
+
+    func write(_ text: String, language: String?, keep: Bool) {
+        let u = AVSpeechUtterance(string: text)
+        u.voice = AVSpeechSynthesisVoice(language: language ?? AVSpeechSynthesisVoice.currentLanguageCode())
+        let gen = generation
+        synth.write(u) { [weak self] b in
+            guard keep, let pcm = b as? AVAudioPCMBuffer, pcm.frameLength > 0 else { return }
+            DispatchQueue.main.async {
+                guard let self, gen == self.generation, let out = self.convert(pcm) else { return }
+                self.player.play(buffer: out)
+            }
+        }
+    }
+
+    /// To the player's 24 kHz mono float.
+    func convert(_ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let dst = player.format
+        if b.format == dst { return b }
+        let key = "\(b.format.sampleRate)/\(b.format.commonFormat.rawValue)/\(b.format.channelCount)/\(b.format.isInterleaved)"
+        guard let conv = converters[key] ?? AVAudioConverter(from: b.format, to: dst) else { return nil }
+        converters[key] = conv
+        let cap = AVAudioFrameCount((Double(b.frameLength) * dst.sampleRate / b.format.sampleRate).rounded(.up)) + 32
+        guard let out = AVAudioPCMBuffer(pcmFormat: dst, frameCapacity: cap) else { return nil }
+        var fed = false
+        var err: NSError?
+        conv.convert(to: out, error: &err) { _, status in
+            if fed { status.pointee = .noDataNow; return nil }
+            fed = true
+            status.pointee = .haveData
+            return b
+        }
+        return err == nil && out.frameLength > 0 ? out : nil
     }
 }

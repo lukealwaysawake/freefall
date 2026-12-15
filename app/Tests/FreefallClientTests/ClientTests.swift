@@ -547,10 +547,16 @@ import Testing
         #expect(b.expired(at: 10))
     }
 
-    @Test func keyboardLayoutResolvesNamedKeysToFixedCodes() {
+    @Test @MainActor func keyboardLayoutResolvesNamedKeysToFixedCodes() {
         #expect(KeyboardLayout.shared.resolve("return") == 36)
         #expect(KeyboardLayout.shared.resolve("escape") == 53)
         // character keys resolve through the live layout to some code that types them
         if let a = KeyboardLayout.shared.resolve("a") { #expect(a < 128) }
+        // Off the main thread the layout is read from the primed table, never from
+        // Text Input Sources (macOS 27 traps there).
+        KeyboardLayout.shared.prime()
+        let main = KeyboardLayout.shared.keyCode(for: "a")
+        let off = DispatchQueue.global().sync { KeyboardLayout.shared.keyCode(for: "a") }
+        #expect(main != nil && off == main)
     }
 }
