@@ -397,3 +397,102 @@ def test_inspect_overlay_and_say():
             assert len(await result) == 2
 
     asyncio.run(run())
+
+
+def test_brain_requires_mutual_token_proof(monkeypatch):
+    """A client must prove the brain token before session.created, and the brain
+    proves it too, so a process squatting on the port learns nothing and an
+    impostor brain cannot answer the challenge."""
+    import os
+    import stat
+    from pathlib import Path
+    from websockets.asyncio.client import connect
+    from websockets.asyncio.server import serve as listen
+    from websockets.exceptions import ConnectionClosedError
+    from freefall import server
+
+    token = "t" * 64
+
+    async def run(directory):
+        ready = asyncio.get_running_loop().create_future()
+
+        @asynccontextmanager
+        async def capture_port(*args, **kwargs):
+            async with listen(*args, **kwargs) as listener:
+                ready.set_result(listener.sockets[0].getsockname()[1])
+                yield listener
+
+        monkeypatch.setattr(server, "listen", capture_port)
+        monkeypatch.setattr(server, "socket_path", lambda port: Path(directory) / "test.sock")
+        monkeypatch.setenv(server.TOKEN_ENV, token)
+        task = asyncio.create_task(server.serve("127.0.0.1", 0, Config(provider="fake", decider="fake")))
+        try:
+            port = await asyncio.wait_for(ready, 5)
+            uri = f"ws://127.0.0.1:{port}/v1/session"
+            path = Path(directory) / f"brain-{port}.token"
+            async with asyncio.timeout(3):
+                while not path.exists():
+                    await asyncio.sleep(0.01)
+            assert path.read_text() == token and stat.S_IMODE(path.stat().st_mode) == 0o600
+            assert server.TOKEN_ENV not in os.environ  # not inherited by anything the brain starts
+
+            # No auth at all: closed before any session exists.
+            async with connect(uri, proxy=None) as ws:
+                await send(ws, "session.create", mode="dry-run", modes=["dry-run"])
+                with pytest.raises(ConnectionClosedError):
+                    await ws.recv()
+                assert ws.close_code == 1008 and ws.close_reason == "authentication failed"
+
+            # Wrong client proof: the brain's own proof checks out, ours does not.
+            nonce = "a" * 64
+            async with connect(uri, proxy=None) as ws:
+                await send(ws, "session.create", mode="dry-run", modes=["dry-run"], auth={"nonce": nonce})
+                challenge = json.loads(await ws.recv())
+                assert challenge["type"] == "session.challenge"
+                d = challenge["data"]
+                assert d["proof"] == server.proof(token, "brain", nonce, d["nonce"])
+                assert d["proof"] != server.proof("x" * 64, "brain", nonce, d["nonce"])  # an impostor fails here
+                await send(ws, "session.auth", proof=server.proof("x" * 64, "client", nonce, d["nonce"]))
+                with pytest.raises(ConnectionClosedError):
+                    await ws.recv()
+                assert ws.close_code == 1008
+
+            # The brain's proof cannot be replayed as the client's.
+            async with connect(uri, proxy=None) as ws:
+                await send(ws, "session.create", mode="dry-run", modes=["dry-run"], auth={"nonce": nonce})
+                d = json.loads(await ws.recv())["data"]
+                await send(ws, "session.auth", proof=d["proof"])
+                with pytest.raises(ConnectionClosedError):
+                    await ws.recv()
+
+            # Right proof: a normal session.
+            async with connect(uri, proxy=None) as ws:
+                await send(ws, "session.create", mode="dry-run", modes=["dry-run"], auth={"nonce": nonce})
+                d = json.loads(await ws.recv())["data"]
+                await send(ws, "session.auth", proof=server.proof(token, "client", nonce, d["nonce"]))
+                await until(ws, "session.created", brain="freefall/0.2")
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        assert not path.exists()  # removed when the brain stops
+
+    with TemporaryDirectory(dir="/tmp") as directory:
+        asyncio.run(run(directory))
+
+
+def test_brain_token_from_environment_is_validated(monkeypatch):
+    from freefall import server
+
+    monkeypatch.setenv(server.TOKEN_ENV, "short")
+    with pytest.raises(ValueError):
+        server.brain_token()
+    monkeypatch.delenv(server.TOKEN_ENV, raising=False)
+    a, b = server.brain_token(), server.brain_token()
+    assert a != b and server.valid_token(a)
+
+
+def test_serve_refuses_non_loopback_host_without_opt_in(capsys):
+    from freefall.cli import main
+
+    assert main(["serve", "--host", "0.0.0.0", "--provider", "fake", "--decider", "local"]) == 2
+    assert "--allow-remote" in capsys.readouterr().err

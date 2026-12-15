@@ -115,7 +115,11 @@ async def _local_servers(cfg: Config) -> list[tuple[str, str]]:
     out = []
     async with httpx.AsyncClient(timeout=0.5) as c:
         for vendor in ("ollama", "lmstudio", "vllm"):
-            url = cfg.base_url(vendor)
+            try:
+                url = cfg.base_url(vendor)
+            except ValueError as exc:
+                out.append((vendor, f"refused: {exc}"))
+                continue
             try:
                 r = await c.get(f"{url}/models")
                 n = len(r.json().get("data", [])) if r.status_code == 200 else 0
@@ -671,6 +675,8 @@ def build_parser() -> argparse.ArgumentParser:
         serve.add_argument("--" + key)
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
+    serve.add_argument("--allow-remote", action="store_true",
+                       help="listen on a non-loopback --host (frames and voice then cross the network in cleartext)")
     serve.set_defaults(func=cmd_serve)
     mcp = sub.add_parser("mcp", help="expose local brain tools over stdio or HTTP")
     mcp.add_argument("--http", metavar="127.0.0.1:8766")
@@ -723,9 +729,19 @@ def exit_with_app(stdin=None) -> None:
     threading.Thread(target=watch, name="exit-with-app", daemon=True).start()
 
 
-def cmd_serve(args):
-    from .server import serve
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
+
+def cmd_serve(args):
+    import signal
+
+    from .server import serve, token_path
+
+    if args.host not in LOOPBACK_HOSTS and not getattr(args, "allow_remote", False):
+        print(f"error: --host {args.host} would expose the brain beyond this Mac. Screen frames and voice "
+              "travel unencrypted over ws://. Use an SSH tunnel, or pass --allow-remote if you accept that.",
+              file=sys.stderr)
+        return 2
     cfg = _config_from_args(args)
     if getattr(args, "runs_dir", None):
         cfg.log_sessions = True
@@ -743,7 +759,10 @@ def cmd_serve(args):
             print(f"error: {exc}", file=sys.stderr)
             return 2
     print(f"brain listening on ws://{args.host}:{args.port}/v1/session "
-          f"(provider={cfg.provider} decider={cfg.decider})", flush=True)
+          f"(provider={cfg.provider} decider={cfg.decider}); clients authenticate with the token in "
+          f"{token_path(args.port)}", flush=True)
+    # SIGTERM (the app quitting) unwinds like Ctrl-C, so the token file is removed.
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(0)))
     try:
         asyncio.run(serve(args.host, args.port, cfg))
     except OSError as exc:
@@ -752,7 +771,7 @@ def cmd_serve(args):
                   f"(check with: lsof -i :{args.port}), or pass --port.", file=sys.stderr)
             return 2
         raise
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, SystemExit):
         return 0
 
 

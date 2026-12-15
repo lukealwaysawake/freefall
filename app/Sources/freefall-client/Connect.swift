@@ -17,6 +17,8 @@ enum Connect {
             guard let u = URL(string: s) else { fail("bad --brain URL") }
             cfg.brainURL = u
         }
+        cfg.brainToken = ProcessInfo.processInfo.environment[BrainAuth.envName]
+            ?? BrainLaunch.sessionToken(own: nil, brainURL: cfg.brainURL.absoluteString, read: { BrainAuth.readToken(port: $0) })
         cfg.mode = args.mode()
         cfg.driveConsent = args.flags.contains("drive-consent")
         if cfg.mode == .drive && !cfg.driveConsent { fail("drive mode needs --drive-consent (it moves your real pointer)") }

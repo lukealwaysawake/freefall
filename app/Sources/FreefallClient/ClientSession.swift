@@ -4,6 +4,9 @@ import FreefallCore
 
 public struct SessionConfig {
     public var brainURL = URL(string: Freefall.defaultBrainURL)!
+    /// Shared secret for BrainAuth. Without it the session refuses to start:
+    /// nothing is streamed to a brain that cannot prove it knows the token.
+    public var brainToken: String?
     public var mode: InputMode = .dryRun
     public var driveConsent = false
     public var targetApp: String?
@@ -54,6 +57,8 @@ public final class ClientSession {
     public let connection: BrainConnection
     public let overlay: OverlayController?
     public private(set) var sessionID: String?
+    var authNonce: String?
+    var brainVerified = false
     public private(set) var busy = false
     public private(set) var stopped = false
     var capturer: ScreenCapturer?
@@ -145,17 +150,50 @@ public final class ClientSession {
     }
 
     func opened() {
+        guard let token = config.brainToken, BrainAuth.isValid(token: token), !token.isEmpty else {
+            refuse("No brain token for \(config.brainURL.absoluteString). Start the brain from Freefall, or run "
+                   + "`freefall serve` on this Mac so it writes ~/.freefall/brain-<port>.token.")
+            return
+        }
         let displays = Displays.all().map(Displays.info)
         let create = SessionCreate(displays: displays, mode: config.mode, inputBackend: executor.inputBackend, targetApp: config.targetApp)
         var data = (try? JSONValue.from(create)) ?? [:]
+        let nonce = BrainAuth.randomHex()
+        authNonce = nonce
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
+            o["auth"] = .object(["nonce": .string(nonce)])
             data = .object(o)
         }
         connection.send(Envelope(type: EventType.sessionCreate, ts: clock.now(), data: data))
-        events.log("connected to brain, mode \(config.mode.rawValue)")
+        events.log("connected to brain, mode \(config.mode.rawValue); verifying it")
+    }
+
+    /// The brain answered the challenge: check its proof, then prove ourselves.
+    func challenged(_ c: SessionChallenge) {
+        guard !brainVerified, let token = config.brainToken, let mine = authNonce, BrainAuth.isValid(nonce: c.nonce),
+              BrainAuth.same(c.proof, BrainAuth.proof(token: token, role: "brain", clientNonce: mine, brainNonce: c.nonce))
+        else {
+            refuse("The program at \(config.brainURL.absoluteString) is not your Freefall brain (it failed the token check). "
+                   + "Nothing was sent to it. Quit whatever uses that port, or check ~/.freefall/brain-<port>.token.")
+            return
+        }
+        brainVerified = true
+        let proof = BrainAuth.proof(token: token, role: "client", clientNonce: mine, brainNonce: c.nonce)
+        connection.send(Envelope(type: EventType.sessionAuth, ts: clock.now(), data: .object(["proof": .string(proof)])))
+    }
+
+    /// Verified both ways: now frames and state may flow.
+    func authenticated() {
+        events.log("brain verified")
         if config.captureEnabled { startCapture() }
         stateTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.publishState() }
+    }
+
+    func refuse(_ why: String) {
+        events.log(why)
+        events.disconnected(why)
+        close()
     }
 
     func startCapture() {
@@ -216,7 +254,7 @@ public final class ClientSession {
     // MARK: - Outgoing
 
     func send<T: Encodable>(_ type: String, _ payload: T) {
-        guard let data = try? JSONValue.from(payload) else { return }
+        guard sessionID != nil, let data = try? JSONValue.from(payload) else { return }
         connection.send(Envelope(type: type, session: sessionID, ts: clock.now(), data: data))
     }
 
@@ -231,10 +269,11 @@ public final class ClientSession {
     }
 
     public func sendAudio(_ chunk: Data, seq: UInt32) {
+        guard sessionID != nil else { return }
         connection.send(media: MediaFrame(kind: .pcm16, ts: clock.now(), seq: seq, payload: chunk))
     }
 
-    public func endAudio() { connection.send(Envelope(type: EventType.inputAudioEnd, session: sessionID, ts: clock.now(), data: [:])) }
+    public func endAudio() { guard sessionID != nil else { return }; connection.send(Envelope(type: EventType.inputAudioEnd, session: sessionID, ts: clock.now(), data: [:])) }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
 
@@ -272,7 +311,7 @@ public final class ClientSession {
     }
 
     func sendFrame(_ f: CapturedFrame) {
-        guard connection.isOpen else { return }
+        guard connection.isOpen, sessionID != nil else { return }
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
         send(EventType.mediaFrameMeta, f.meta)
         history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
@@ -369,10 +408,22 @@ public final class ClientSession {
     // MARK: - Incoming
 
     func handle(_ env: Envelope) {
+        if sessionID == nil && env.type != EventType.sessionChallenge && env.type != EventType.sessionCreated
+            && env.type != EventType.error {
+            return  // nothing from an unverified brain is acted on
+        }
         switch env.type {
+        case EventType.sessionChallenge:
+            if let c = try? env.payload(SessionChallenge.self) { challenged(c) } else { refuse("Malformed brain challenge.") }
         case EventType.sessionCreated:
+            // A brain that skips the challenge is not ours (or predates BrainAuth).
+            guard brainVerified, sessionID == nil else {
+                refuse("The brain at \(config.brainURL.absoluteString) did not prove it knows the token. Update Freefall (make app).")
+                return
+            }
             if let c = try? env.payload(SessionCreated.self) {
                 sessionID = c.session
+                authenticated()
                 events.connected(c)
             }
         case EventType.labelUpdated:

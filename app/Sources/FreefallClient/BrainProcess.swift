@@ -18,6 +18,8 @@ public final class BrainProcess {
 
     public private(set) var process: Process?
     public private(set) var spec: String?
+    /// The BrainAuth token handed to the brain we started (fresh per start, memory only).
+    public private(set) var token: String?
     private(set) var keysPrint: Int?
     private var stdinPipe: Pipe?
     public var startTimeout: TimeInterval = 25
@@ -31,7 +33,8 @@ public final class BrainProcess {
     public static var defaultLogURL: URL {
         let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Logs/Freefall")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
         return dir.appendingPathComponent("brain.log")
     }
 
@@ -57,6 +60,7 @@ public final class BrainProcess {
 
     /// True when something accepts TCP connections on host:port.
     public static func listening(host: String, port: Int) -> Bool {
+        guard (1...65535).contains(port) else { return false }
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return false }
         defer { close(fd) }
@@ -110,7 +114,8 @@ public final class BrainProcess {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: cmd.executable)
         p.arguments = cmd.arguments
-        p.environment = BrainLaunch.childEnvironment(base: baseEnvironment, keys: keys)
+        let secret = BrainAuth.randomHex()
+        p.environment = BrainLaunch.childEnvironment(base: baseEnvironment, keys: keys, token: secret)
         let log = logURL
         // Owner-only log (0600): it never holds keys, but it holds what the brain said.
         FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600])
@@ -127,12 +132,15 @@ public final class BrainProcess {
         }
         process = p
         spec = providerSpec
+        token = secret
         keysPrint = BrainLaunch.fingerprint(keys)
         stdinPipe = pipe
         let deadline = Date().addingTimeInterval(startTimeout)
         while Date() < deadline {
-            if Self.listening(host: host, port: port) { return .started }
+            // Our child must still be alive when the port answers: if it died
+            // (port taken), whatever answers is not ours. BrainAuth then proves it.
             if !p.isRunning { break }
+            if Self.listening(host: host, port: port) && p.isRunning { return .started }
             Thread.sleep(forTimeInterval: 0.2)
         }
         let tail = BrainLaunch.redact(logTail(), secrets: Array(keys.values))
@@ -164,6 +172,7 @@ public final class BrainProcess {
         stdinPipe = nil
         process = nil
         spec = nil
+        token = nil
         keysPrint = nil
     }
 

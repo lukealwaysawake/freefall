@@ -176,9 +176,13 @@ class Bench:
     async def start_brain(self) -> None:
         from websockets.asyncio.server import serve
 
+        import secrets
+
         from .server import Hub
 
-        self.hub = Hub(self.cfg)
+        # Same mutual token check as `freefall serve`; the client gets it through its environment.
+        self.token = secrets.token_hex(32)
+        self.hub = Hub(self.cfg, token=self.token)
         self.server = await serve(self.hub.websocket, "127.0.0.1", 0, max_size=8 << 20, origins=[None])
         self.port = self.server.sockets[0].getsockname()[1]
 
@@ -198,7 +202,7 @@ class Bench:
         proc = await asyncio.create_subprocess_exec(
             str(self.freefall), "connect", "--brain", f"ws://127.0.0.1:{self.port}", "--mode", "background",
             "--target-app", "FixtureApp", "--confirm", "yes", "--fps", "4",
-            stdout=fh, stderr=subprocess.STDOUT,
+            stdout=fh, stderr=subprocess.STDOUT, env={**os.environ, "FREEFALL_BRAIN_TOKEN": self.token},
         )
         for _ in range(100):
             await asyncio.sleep(0.1)

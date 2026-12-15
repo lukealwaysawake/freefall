@@ -193,6 +193,8 @@ final class AppState: ObservableObject {
         session?.close()
         var cfg = SessionConfig()
         if let u = URL(string: brainURL) { cfg.brainURL = u }
+        cfg.brainToken = BrainLaunch.sessionToken(own: brain.running ? brain.token : nil, brainURL: brainURL,
+                                                   read: { BrainAuth.readToken(port: $0) })
         cfg.mode = effectiveMode
         cfg.driveConsent = driveConsent
         cfg.capture.includeOwnWindows = letModelSeeFreefall
@@ -415,7 +417,12 @@ enum HistoryStore {
         return (try? JSONDecoder().decode([TaskRecord].self, from: d)) ?? []
     }
     static func save(_ t: [TaskRecord]) {
-        if let d = try? JSONEncoder().encode(Array(t.prefix(200))) { try? d.write(to: url, options: .atomic) }
+        // Task and command text: owner-only, like the brain log.
+        guard let d = try? JSONEncoder().encode(Array(t.prefix(200))) else { return }
+        let u = url
+        if (try? d.write(to: u, options: .atomic)) != nil {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: u.path)
+        }
     }
 }
 

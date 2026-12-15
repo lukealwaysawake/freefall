@@ -64,8 +64,10 @@ public enum BrainLaunch {
     /// where its key came from, plus the exit-with-app switch: the brain quits
     /// when the app closes its stdin, so a crashed app never leaves a brain
     /// with stale keys behind.
-    public static func childEnvironment(base: [String: String], keys: [String: String]) -> [String: String] {
-        var env = base
+    public static func childEnvironment(base: [String: String], keys: [String: String], token: String? = nil) -> [String: String] {
+        // Variables that change which code the brain's Python or the loader runs are not passed on.
+        var env = base.filter { k, _ in !(k.hasPrefix("PYTHON") || k.hasPrefix("DYLD_") || k == BrainAuth.envName) }
+        if let token { env[BrainAuth.envName] = token }
         let given = keys.filter { !$0.value.isEmpty }
         for (k, v) in given { env[k] = v }
         env["FREEFALL_APP_KEYS"] = given.keys.sorted().joined(separator: ",")
@@ -125,7 +127,19 @@ public enum BrainLaunch {
     public static func localEndpoint(_ urlString: String) -> (host: String, port: Int)? {
         guard let u = URL(string: urlString), let host = u.host?.lowercased(),
               ["127.0.0.1", "localhost", "::1"].contains(host) else { return nil }
-        return (host == "localhost" ? "127.0.0.1" : host, u.port ?? 8765)
+        let port = u.port ?? 8765
+        guard (1...65535).contains(port) else { return nil }
+        // One address family: the brain binds 127.0.0.1, so ::1 and localhost map there.
+        return ("127.0.0.1", port)
+    }
+
+    /// The brain token for a session: the one we gave the brain we started,
+    /// else the one a local brain wrote for this port.
+    public static func sessionToken(own: String?, brainURL: String, read: (Int) -> String?) -> String? {
+        if let own { return own }
+        guard let u = URL(string: brainURL) else { return nil }
+        let port = u.port ?? 8765
+        return (1...65535).contains(port) ? read(port) : nil
     }
 
     /// Where `make app` / `scripts/install.sh` recorded the brain.

@@ -4,6 +4,7 @@ import Foundation
 public enum EventType {
     // client -> brain
     public static let sessionCreate = "session.create"
+    public static let sessionAuth = "session.auth"
     public static let inputTextAppend = "input.text.append"
     public static let inputAudioEnd = "input.audio.end"
     public static let commandResults = "computer.command.results"
@@ -23,6 +24,7 @@ public enum EventType {
     public static let liveTranscript = "live.transcript"
     public static let liveActivity = "live.activity"
     public static let axQuery = "ax.query"
+    public static let sessionChallenge = "session.challenge"
     public static let sessionCreated = "session.created"
     public static let labelUpdated = "computer.label.updated"
     public static let commands = "computer.commands"
@@ -324,6 +326,12 @@ public struct FrameMeta: Codable, Equatable, Sendable {
 }
 
 // MARK: - Typed payloads (brain -> client)
+
+/// The brain's half of the handshake (BrainAuth): its nonce and its proof.
+public struct SessionChallenge: Codable, Equatable, Sendable {
+    public var nonce: String
+    public var proof: String
+}
 
 public struct SessionCreated: Codable, Equatable, Sendable {
     public var session: String
