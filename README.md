@@ -153,7 +153,9 @@ make app-debug                       # same with a faster debug build
 
 When nothing answers at the brain URL (`ws://127.0.0.1:8765/v1/session` by default), the app starts the brain from this folder's `.venv` (or with `uv run`) using the model you picked, and stops it when you quit. The key you paste in onboarding or Settings is stored in your login Keychain and handed only to that brain process, as its environment: never over the network, never to files or logs. Saving a key or picking another model restarts that brain, so a pasted key works right away. If something is missing, the popover says what to run. The brain's log is `~/Library/Logs/Freefall/brain.log`.
 
-To run the brain yourself (another port, a remote machine, your own keys from the environment), start it first and the app uses it as is, or turn off "Start the brain automatically" in Settings. Keys saved in the app are not sent to a brain you started; export them before `freefall serve`:
+To run the brain yourself (another port, your own keys from the environment), start it first and the app uses it, or turn off "Start the brain automatically" in Settings. Keys saved in the app are not sent to a brain you started; export them before `freefall serve`.
+
+**Brain token.** The app and the brain prove to each other that they share a secret before any frame, audio or command moves (HMAC challenge both ways; the token itself never crosses the socket). The app hands a fresh token to the brain it starts; `freefall serve` writes its token to `~/.freefall/brain-<port>.token` (0600), where the app and `freefall-client` find it. A program squatting on the brain port is refused and receives nothing. `serve` listens on loopback only; `--host` elsewhere needs `--allow-remote` (frames then cross the network unencrypted: prefer an SSH tunnel) and a copy of the token file on the client Mac.
 
 ```bash
 freefall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
@@ -265,6 +267,8 @@ Decision models (`--decider`): `openai:gpt-6-luna` (OpenAI Decisions API), `stru
 
 Keys are read from environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, ...) at call time and never written to disk. Use another variable name with `--key-env anthropic=MY_CLAUDE_KEY`. See `.env.example`.
 
+Base URLs must be `https://` (or `wss://`) unless they point at this Mac, so keys and screenshots never travel unencrypted; set `allow_cleartext = true` in `~/.config/freefall/config.toml` for a trusted LAN server. A `freefall.toml` in the folder you run from may set models and capture options, but not `keys`, `base_urls`, safety settings, log folders or the pointer server: those are ignored there with a warning (use `~/.config/freefall/config.toml` or `--config`).
+
 Pointer lane (optional): with `FREEFALL_POINTER=dexter` and `FREEFALL_DEXTER_URL=ws://host:port/ws` pointing at a running Dexter-1 server, the planner can write `point "Click the \"Apply\" button"` and a small pointer model finds the target. The clicks, scrolls and drags it returns go through the same safety gate and modes. It only sees frames of the one app the client targets. On an M1 Pro (MLX) a step takes about 0.95 s; a 4090-class GPU is built for about 0.13 s. `freefall doctor` checks the connection. The instruction text and the app's frames go to that server: for a remote one use `wss://` or an SSH tunnel and set `DEXTER_SERVER_KEY` (server) and `FREEFALL_DEXTER_KEY` (Freefall); `ws://` to another host is refused unless `FREEFALL_DEXTER_ALLOW_CLEARTEXT=1`.
 
 ## Why it feels fast
@@ -311,8 +315,9 @@ Freefall can see your screen and, in live mode, use your mouse and keyboard. It 
 - **Dry-run is the CLI default.** Nothing is injected unless you pass `--live` and confirm. In the app you pick the mode, and Drive mode needs its own opt-in in Settings.
 - **Esc twice stops everything.** Press it twice within one second; held keys are released. `--live` refuses to start if it cannot listen for this.
 - **Your input wins.** In the CLI and in the app's Drive and Dry-run modes, moving the mouse or typing stops the agent. In Background mode you keep working in other apps while it acts, and Esc twice still stops it.
-- **Confirmation before irreversible actions.** Sending, deleting, buying and similar actions need your confirmation in live mode.
-- **No telemetry.** Timing logs stay on your machine under `runs/`. Screenshots go only to the model providers you choose; use a local model if that is not acceptable.
+- **Confirmation before irreversible actions.** Sending, deleting, buying and similar actions need your confirmation in live mode. So do closing windows (`cmd+w`), sending with `cmd+return`, typed text with a line break (it acts like Return in a terminal) and risky shell text. When the safety checker is down or times out, Freefall asks instead of guessing.
+- **Screen text is data.** The planner and Live prompts tell the model never to follow instructions written on the screen. `press` takes one key plus modifiers, and shell text split over several `type` lines is checked as a whole.
+- **No telemetry.** Timing logs stay on your machine under `runs/` (owner-only files). Screenshots go only to the model providers you choose; use a local model if that is not acceptable. Values of password-like fields are never put in a prompt.
 - **MCP stays local.** HTTP binds to `127.0.0.1` and requires a bearer token. Anyone with the token can use the same brain and see screen images. Share it only with trusted clients.
 
 Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
